@@ -37,6 +37,7 @@ You just saved 3 days. Use them to build features customers actually pay for.
 - **Relationship Support**: Many-to-one relationships with multiple display patterns
 - **Authentication Middleware**: Pluggable auth system (basic auth, no auth, custom)
 - **Derived Fields**: Dynamic fields calculated at runtime
+- **Custom Actions**: Define custom operations (activate, export, bulk update, etc.) on resources
 - **Smart Column Mapping**: Automatic field-to-column resolution with GORM compatibility
 - **SQL Debug Logging**: Enable with `DEBUG=true` for GORM-style query logging
 
@@ -165,6 +166,17 @@ admin.RegisterResource(&User{}).
     })
 ```
 
+### Custom Actions
+
+Add custom operations to resources:
+```go
+admin.RegisterResource(&User{}).
+    WithAction("activate", "Activate User", func(ctx context.Context, id any) error {
+        // Custom logic to activate user
+        return nil
+    })
+```
+
 ### Database Column Mapping
 
 Priority: `db:""` tag > `gorm:"column:"` > `json:""` > snake_case. Override with `WithDBColumnName()`.
@@ -200,7 +212,7 @@ Modify `.templ` files → run `templ generate` → commit both `.templ` and `*_t
 ## What's Implemented
 
 ✅ Full CRUD with pagination, sorting, validation
-✅ Many-to-one relationships, derived fields
+✅ Many-to-one relationships, derived fields, custom actions
 ✅ Basic auth, session management
 ✅ HTMX-powered UI, Tailwind CSS
 
