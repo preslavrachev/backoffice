@@ -19,7 +19,7 @@ templ CompactRelationshipDisplay(item interface{}, field core.FieldInfo, resourc
 			</div>
 			<!-- Edit trigger appears on hover -->
 			<button 
-				hx-get={ "/admin/" + resourceName + "/" + getListRelationshipFieldValue(item, "ID") + "/edit-" + field.Relationship.RelatedModel }
+				hx-get={ adminPath(ctx) + "/" + resourceName + "/" + getListRelationshipFieldValue(item, "ID") + "/edit-" + field.Relationship.RelatedModel }
 				hx-target="#edit-panel"
 				hx-swap="innerHTML"
 				class="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-gray-200 transition-opacity">
@@ -41,7 +41,7 @@ templ BadgeRelationshipDisplay(item interface{}, field core.FieldInfo, resourceN
 	if field.Relationship != nil && field.Relationship.Type == core.RelationshipManyToOne {
 		if relatedValue := getListRelatedDisplayValue(item, field.Name, field.Relationship.DisplayField); relatedValue != "" {
 			<span 
-				hx-get={ "/admin/" + field.Relationship.RelatedModel + "/" + getListRelationshipFieldValue(item, field.Relationship.ForeignKey) }
+				hx-get={ adminPath(ctx) + "/" + field.Relationship.RelatedModel + "/" + getListRelationshipFieldValue(item, field.Relationship.ForeignKey) }
 				hx-target="#detail-panel"
 				hx-swap="innerHTML"
 				class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium 
@@ -79,7 +79,7 @@ templ HierarchicalRelationshipDisplay(item interface{}, field core.FieldInfo, re
 			// Show the direct parent
 			if relatedValue := getListRelatedDisplayValue(item, field.Name, field.Relationship.DisplayField); relatedValue != "" {
 				<button 
-					hx-get={ "/admin/" + field.Relationship.RelatedModel + "/" + getListRelationshipFieldValue(item, field.Relationship.ForeignKey) }
+					hx-get={ adminPath(ctx) + "/" + field.Relationship.RelatedModel + "/" + getListRelationshipFieldValue(item, field.Relationship.ForeignKey) }
 					hx-target="#detail-panel"
 					class="font-medium text-blue-600 hover:text-blue-500">
 					{ relatedValue }

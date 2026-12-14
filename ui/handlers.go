@@ -3,7 +3,10 @@ package ui
 import (
 	"context"
 	"fmt"
+	"html"
+	"log/slog"
 	"net/http"
+	"net/url"
 	"reflect"
 	"strconv"
 	"strings"
@@ -16,6 +19,7 @@ import (
 func Handler(bo *core.BackOffice, basePath string) http.Handler {
 	// Create a wrapper struct to hold the BackOffice instance and provide the handler methods
 	handler := &BackOfficeHandler{bo: bo}
+	basePath = strings.TrimRight(basePath, "/")
 
 	mux := http.NewServeMux()
 
@@ -29,15 +33,16 @@ func Handler(bo *core.BackOffice, basePath string) http.Handler {
 	// HTML routes
 	mux.HandleFunc(basePath+"/", handler.indexHandler)
 	mux.HandleFunc(basePath+"/api/", handler.apiRouter) // Keep API for HTMX operations
+	mux.HandleFunc(basePath+"/pages/", handler.pageHandler)
 
-	// Apply auth middleware
-	var finalHandler http.Handler = mux
+	// Apply auth middleware outside the CSRF check, so login and logout are covered too
+	finalHandler := handler.requireCSRFToken(mux)
 	if authConfig != nil {
-		authMiddleware := auth.CreateAuthMiddleware(authConfig)
+		authMiddleware := auth.CreateAuthMiddlewareAt(authConfig, basePath)
 		finalHandler = authMiddleware(finalHandler)
 	}
 
-	return finalHandler
+	return withPanel(bo, basePath, finalHandler)
 }
 
 // BackOfficeHandler wraps BackOffice to provide HTTP handler methods
@@ -47,17 +52,14 @@ type BackOfficeHandler struct {
 
 // indexHandler serves the main index page
 func (h *BackOfficeHandler) indexHandler(w http.ResponseWriter, r *http.Request) {
-	path := strings.TrimPrefix(r.URL.Path, h.bo.GetConfig().BasePath)
-	path = strings.Trim(path, "/")
-
-	if path == "" {
+	segments := pathSegments(r, adminPath(r.Context()))
+	if len(segments) == 0 {
 		// Main admin index
 		h.renderIndex(w, r)
 		return
 	}
 
 	// Parse path segments for resource routing
-	segments := strings.Split(path, "/")
 	resourceName := segments[0]
 
 	resource, exists := h.bo.GetResource(resourceName)
@@ -95,6 +97,23 @@ func (h *BackOfficeHandler) indexHandler(w http.ResponseWriter, r *http.Request)
 	}
 }
 
+// pathSegments splits what follows the prefix. It splits before unescaping, so
+// that an ID may contain a slash.
+func pathSegments(r *http.Request, prefix string) []string {
+	path := strings.Trim(strings.TrimPrefix(r.URL.EscapedPath(), prefix), "/")
+	if path == "" {
+		return nil
+	}
+
+	segments := strings.Split(path, "/")
+	for i, segment := range segments {
+		if unescaped, err := url.PathUnescape(segment); err == nil {
+			segments[i] = unescaped
+		}
+	}
+	return segments
+}
+
 // renderIndex renders the main admin index page
 func (h *BackOfficeHandler) renderIndex(w http.ResponseWriter, r *http.Request) {
 	// Get resources in registration order and filter visible ones
@@ -112,7 +131,7 @@ func (h *BackOfficeHandler) renderIndex(w http.ResponseWriter, r *http.Request) 
 	layoutComponent := LayoutWithAuth(h.bo.GetConfig().Title, indexComponent, user)
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := layoutComponent.Render(context.Background(), w); err != nil {
+	if err := layoutComponent.Render(r.Context(), w); err != nil {
 		h.writeHTTPError(w, "Template rendering error", http.StatusInternalServerError)
 	}
 }
@@ -155,7 +174,7 @@ func (h *BackOfficeHandler) renderResourceList(w http.ResponseWriter, r *http.Re
 	var loadMoreURL string
 	if result.HasMore {
 		nextQuery := result.Query.NextPage()
-		loadMoreURL = NewAdminURL(resource.Name).
+		loadMoreURL = newAdminURL(adminPath(r.Context()), resource.Name).
 			PreserveFromRequest(r).
 			WithPagination(nextQuery.Pagination.Offset, nextQuery.Pagination.Limit).
 			WithLoadMore().
@@ -172,7 +191,7 @@ func (h *BackOfficeHandler) renderResourceList(w http.ResponseWriter, r *http.Re
 	// Check for success messages
 	if successType := r.URL.Query().Get("success"); successType == "delete" {
 		if resourceName := r.URL.Query().Get("resource"); resourceName != "" {
-			w.Header().Set("HX-Trigger", fmt.Sprintf(`{"showToast": {"message": "%s deleted successfully", "type": "success"}}`, resourceName))
+			setToast(w, resourceName+" deleted successfully", "success")
 		}
 	}
 
@@ -184,13 +203,13 @@ func (h *BackOfficeHandler) renderResourceList(w http.ResponseWriter, r *http.Re
 
 // renderResourceDetail renders the resource detail page
 func (h *BackOfficeHandler) renderResourceDetail(w http.ResponseWriter, r *http.Request, resource *core.Resource, idStr string) {
-	id, err := strconv.ParseUint(idStr, 10, 32)
+	id, err := resource.ParseID(idStr)
 	if err != nil {
 		h.writeHTTPError(w, "Invalid ID format", http.StatusBadRequest)
 		return
 	}
 
-	item, err := h.bo.GetAdapter().GetByID(r.Context(), resource, uint(id))
+	item, err := h.bo.GetAdapter().GetByID(r.Context(), resource, id)
 	if err != nil {
 		h.writeHTTPError(w, fmt.Sprintf("Failed to get item: %v", err), http.StatusNotFound)
 		return
@@ -200,24 +219,28 @@ func (h *BackOfficeHandler) renderResourceDetail(w http.ResponseWriter, r *http.
 	layoutComponent := Layout(resource.DisplayName+" Detail", detailComponent)
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := layoutComponent.Render(context.Background(), w); err != nil {
+	if err := layoutComponent.Render(r.Context(), w); err != nil {
 		h.writeHTTPError(w, "Template rendering error", http.StatusInternalServerError)
 	}
 }
 
 // renderCreateForm renders the create form page
 func (h *BackOfficeHandler) renderCreateForm(w http.ResponseWriter, r *http.Request, resource *core.Resource) {
-	formComponent := Form(resource, nil, false)
-	layoutComponent := Layout("Create "+resource.DisplayName, formComponent)
-
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := layoutComponent.Render(context.Background(), w); err != nil {
-		h.writeHTTPError(w, "Template rendering error", http.StatusInternalServerError)
+	if !resource.CanCreate() {
+		h.writeHTTPError(w, "Creating is not allowed", http.StatusForbidden)
+		return
 	}
+
+	h.renderForm(w, r, resource, newFormState(resource, nil), http.StatusOK)
 }
 
 // renderEditForm renders the edit form page
 func (h *BackOfficeHandler) renderEditForm(w http.ResponseWriter, r *http.Request, resource *core.Resource, idStr string) {
+	if !resource.CanUpdate() {
+		h.writeHTTPError(w, "Resource is read-only", http.StatusForbidden)
+		return
+	}
+
 	// Handle PUT for update operations
 	if r.Method == http.MethodPost {
 		method := r.FormValue("_method")
@@ -227,31 +250,38 @@ func (h *BackOfficeHandler) renderEditForm(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
-	id, err := strconv.ParseUint(idStr, 10, 32)
+	id, err := resource.ParseID(idStr)
 	if err != nil {
 		h.writeHTTPError(w, "Invalid ID format", http.StatusBadRequest)
 		return
 	}
 
-	item, err := h.bo.GetAdapter().GetByID(r.Context(), resource, uint(id))
+	item, err := h.bo.GetAdapter().GetByID(r.Context(), resource, id)
 	if err != nil {
 		h.writeHTTPError(w, fmt.Sprintf("Failed to get item: %v", err), http.StatusNotFound)
 		return
 	}
 
-	formComponent := Form(resource, item, true)
-	layoutComponent := Layout("Edit "+resource.DisplayName, formComponent)
+	h.renderForm(w, r, resource, newFormState(resource, item), http.StatusOK)
+}
+
+func (h *BackOfficeHandler) renderForm(w http.ResponseWriter, r *http.Request, resource *core.Resource, state formState, status int) {
+	title := "Create " + resource.DisplayName
+	if state.IsEdit() {
+		title = "Edit " + resource.DisplayName
+	}
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := layoutComponent.Render(context.Background(), w); err != nil {
+	w.WriteHeader(status)
+	if err := Layout(title, formPage(resource, state)).Render(r.Context(), w); err != nil {
 		h.writeHTTPError(w, "Template rendering error", http.StatusInternalServerError)
 	}
 }
 
 // handleCreateResource handles POST requests for creating resources
 func (h *BackOfficeHandler) handleCreateResource(w http.ResponseWriter, r *http.Request, resource *core.Resource) {
-	if resource.ReadOnly {
-		h.writeHTTPError(w, "Resource is read-only", http.StatusForbidden)
+	if !resource.CanCreate() {
+		h.writeHTTPError(w, "Creating is not allowed", http.StatusForbidden)
 		return
 	}
 
@@ -261,37 +291,23 @@ func (h *BackOfficeHandler) handleCreateResource(w http.ResponseWriter, r *http.
 		return
 	}
 
-	// Convert form data to struct instance
-	item, err := h.formToStruct(r, resource)
-	if err != nil {
-		h.writeHTTPError(w, fmt.Sprintf("Invalid data format: %v", err), http.StatusBadRequest)
-		return
-	}
-
-	// Validate data
-	if err := h.bo.GetAdapter().ValidateData(resource, item); err != nil {
-		h.writeHTTPError(w, fmt.Sprintf("Validation error: %v", err), http.StatusBadRequest)
-		return
-	}
-
-	// Create item
-	if err := h.bo.GetAdapter().Create(r.Context(), resource, item); err != nil {
-		h.writeHTTPError(w, fmt.Sprintf("Failed to create item: %v", err), http.StatusInternalServerError)
+	if _, state := h.createRecord(r, resource); !state.valid() {
+		h.renderForm(w, r, resource, state, http.StatusUnprocessableEntity)
 		return
 	}
 
 	// Redirect to list view
-	http.Redirect(w, r, h.bo.GetConfig().BasePath+"/"+resource.Name, http.StatusSeeOther)
+	http.Redirect(w, r, adminPath(r.Context())+"/"+resource.Name, http.StatusSeeOther)
 }
 
 // handleUpdateResource handles PUT requests for updating resources
 func (h *BackOfficeHandler) handleUpdateResource(w http.ResponseWriter, r *http.Request, resource *core.Resource, idStr string) {
-	if resource.ReadOnly {
+	if !resource.CanUpdate() {
 		h.writeHTTPError(w, "Resource is read-only", http.StatusForbidden)
 		return
 	}
 
-	id, err := strconv.ParseUint(idStr, 10, 32)
+	id, err := resource.ParseID(idStr)
 	if err != nil {
 		h.writeHTTPError(w, "Invalid ID format", http.StatusBadRequest)
 		return
@@ -303,28 +319,72 @@ func (h *BackOfficeHandler) handleUpdateResource(w http.ResponseWriter, r *http.
 		return
 	}
 
-	// Convert form data to struct instance
-	item, err := h.formToStruct(r, resource)
-	if err != nil {
-		h.writeHTTPError(w, fmt.Sprintf("Invalid data format: %v", err), http.StatusBadRequest)
-		return
-	}
-
-	// Update item
-	if err := h.bo.GetAdapter().Update(r.Context(), resource, uint(id), item); err != nil {
-		h.writeHTTPError(w, fmt.Sprintf("Failed to update item: %v", err), http.StatusInternalServerError)
+	if state := h.updateRecord(r, resource, id, url.PathEscape(idStr)); !state.valid() {
+		h.renderForm(w, r, resource, state, http.StatusUnprocessableEntity)
 		return
 	}
 
 	// Redirect to detail view
-	http.Redirect(w, r, h.bo.GetConfig().BasePath+"/"+resource.Name+"/"+idStr, http.StatusSeeOther)
+	http.Redirect(w, r, adminPath(r.Context())+"/"+resource.Name+"/"+url.PathEscape(idStr), http.StatusSeeOther)
+}
+
+// createRecord saves the submitted form as a new record. The returned state
+// says what was wrong when it could not.
+func (h *BackOfficeHandler) createRecord(r *http.Request, resource *core.Resource) (any, formState) {
+	item, _, state := readForm(r, resource, "")
+	if !state.valid() {
+		return item, state
+	}
+
+	adapter := h.bo.GetAdapter()
+	err := resource.AssignID(item)
+	if err == nil && resource.BeforeSave != nil {
+		if hookErr := resource.BeforeSave(r.Context(), item, true); hookErr != nil {
+			state.Error = hookErr.Error()
+			return item, state
+		}
+	}
+	if err == nil {
+		err = adapter.ValidateData(resource, item)
+	}
+	if err == nil {
+		err = adapter.Create(r.Context(), resource, item)
+	}
+	if err != nil {
+		state.Error = fmt.Sprintf("Failed to create item: %v", err)
+	}
+	return item, state
+}
+
+// updateRecord writes the submitted form to the record. Adapters that cannot
+// write named fields fall back to Update, which skips zero values.
+func (h *BackOfficeHandler) updateRecord(r *http.Request, resource *core.Resource, id any, recordID string) formState {
+	item, fields, state := readForm(r, resource, recordID)
+	if !state.valid() {
+		return state
+	}
+
+	var err error
+	if resource.BeforeSave != nil {
+		if item, fields, err = h.beforeUpdate(r, resource, id, recordID); err != nil {
+			state.Error = err.Error()
+			return state
+		}
+	}
+	if updater, ok := h.bo.GetAdapter().(core.FieldUpdater); ok {
+		err = updater.UpdateFields(r.Context(), resource, id, item, fields)
+	} else {
+		err = h.bo.GetAdapter().Update(r.Context(), resource, id, item)
+	}
+	if err != nil {
+		state.Error = fmt.Sprintf("Failed to update item: %v", err)
+	}
+	return state
 }
 
 // apiRouter routes API requests (for HTMX operations)
 func (h *BackOfficeHandler) apiRouter(w http.ResponseWriter, r *http.Request) {
-	// Remove the base path and /api/ prefix
-	path := strings.TrimPrefix(r.URL.Path, h.bo.GetConfig().BasePath+"/api/")
-	segments := strings.Split(strings.Trim(path, "/"), "/")
+	segments := pathSegments(r, adminPath(r.Context())+"/api/")
 
 	if len(segments) < 1 || segments[0] == "" {
 		h.writeHTTPError(w, "Invalid API path", http.StatusBadRequest)
@@ -363,6 +423,9 @@ func (h *BackOfficeHandler) apiRouter(w http.ResponseWriter, r *http.Request) {
 		if segments[2] == "edit" && r.Method == http.MethodGet {
 			// GET /api/users/123/edit - return edit form side pane
 			h.renderEditSidePane(w, r, resource, segments[1])
+		} else if segments[2] == "action" && r.Method == http.MethodGet {
+			// GET /api/users/123/action?action_id=x - form of an action with input
+			h.renderActionForm(w, r, resource, segments[1])
 		} else if segments[2] == "action" && r.Method == http.MethodPost {
 			// POST /api/users/123/action - execute custom action
 			h.handleCustomAction(w, r, resource, segments[1])
@@ -370,11 +433,19 @@ func (h *BackOfficeHandler) apiRouter(w http.ResponseWriter, r *http.Request) {
 			h.writeHTTPError(w, "Invalid API operation", http.StatusMethodNotAllowed)
 		}
 	case 4:
-		if segments[2] == "related" && r.Method == http.MethodGet {
+		if segments[2] == "links" {
+			h.handleLinks(w, r, resource, segments[1], segments[3], nil)
+		} else if segments[2] == "related" && r.Method == http.MethodGet {
 			// GET /api/Category/123/related/Children - return related items modal
 			h.handleRelatedItemsModal(w, r, resource, segments[1], segments[3])
 		} else {
 			h.writeHTTPError(w, "Invalid API operation", http.StatusMethodNotAllowed)
+		}
+	case 5:
+		if segments[2] == "links" {
+			h.handleLinks(w, r, resource, segments[1], segments[3], segments[4:])
+		} else {
+			h.writeHTTPError(w, "Invalid API path", http.StatusBadRequest)
 		}
 	default:
 		h.writeHTTPError(w, "Invalid API path", http.StatusBadRequest)
@@ -383,130 +454,111 @@ func (h *BackOfficeHandler) apiRouter(w http.ResponseWriter, r *http.Request) {
 
 // handleDeleteResource handles DELETE requests
 func (h *BackOfficeHandler) handleDeleteResource(w http.ResponseWriter, r *http.Request, resource *core.Resource, idStr string) {
-	if resource.ReadOnly {
-		h.writeHTTPErrorWithToast(w, "Cannot delete: Resource is read-only", http.StatusForbidden, "error")
+	if !resource.CanDelete() {
+		h.writeHTTPErrorWithToast(w, "Deleting is not allowed", http.StatusForbidden, "error")
 		return
 	}
 
-	id, err := strconv.ParseUint(idStr, 10, 32)
+	id, err := resource.ParseID(idStr)
 	if err != nil {
 		h.writeHTTPErrorWithToast(w, "Invalid ID format", http.StatusBadRequest, "error")
 		return
 	}
 
 	// First check if the resource exists
-	_, err = h.bo.GetAdapter().GetByID(r.Context(), resource, uint(id))
+	_, err = h.bo.GetAdapter().GetByID(r.Context(), resource, id)
 	if err != nil {
 		h.writeHTTPErrorWithToast(w, fmt.Sprintf("%s not found", resource.DisplayName), http.StatusNotFound, "error")
 		return
 	}
 
 	// Perform the deletion
-	if err := h.bo.GetAdapter().Delete(r.Context(), resource, uint(id)); err != nil {
+	if err := h.bo.GetAdapter().Delete(r.Context(), resource, id); err != nil {
 		h.writeHTTPErrorWithToast(w, fmt.Sprintf("Failed to delete %s: %v", resource.DisplayName, err), http.StatusInternalServerError, "error")
 		return
 	}
 
 	// Return success response with toast notification
-	w.Header().Set("HX-Trigger", fmt.Sprintf(`{"showToast": {"message": "%s deleted successfully", "type": "success"}}`, resource.DisplayName))
+	setToast(w, resource.DisplayName+" deleted successfully", "success")
 	w.WriteHeader(http.StatusOK)
 }
 
 // writeHTTPError writes an HTTP error response
 func (h *BackOfficeHandler) writeHTTPError(w http.ResponseWriter, message string, statusCode int) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(statusCode)
-	fmt.Fprintf(w, "<html><body><h1>Error %d</h1><p>%s</p></body></html>", statusCode, message)
+	fmt.Fprintf(w, "<html><body><h1>Error %d</h1><p>%s</p></body></html>", statusCode, html.EscapeString(message))
 }
 
 // writeHTTPErrorWithToast writes an HTTP error response with toast notification
 func (h *BackOfficeHandler) writeHTTPErrorWithToast(w http.ResponseWriter, message string, statusCode int, toastType string) {
-	w.Header().Set("HX-Trigger", fmt.Sprintf(`{"showToast": {"message": "%s", "type": "%s"}}`, message, toastType))
+	setToast(w, message, toastType)
 	w.WriteHeader(statusCode)
+}
+
+// setToast asks the page to show a notification once HTMX gets the response.
+func setToast(w http.ResponseWriter, message, toastType string) {
+	w.Header().Set("HX-Trigger", jsonString(map[string]any{
+		"showToast": map[string]string{"message": message, "type": toastType},
+	}))
+}
+
+// writeSavedScript closes the side pane after a create or update, then reloads
+// the page with the saved record highlighted.
+func writeSavedScript(w http.ResponseWriter, resource *core.Resource, id, action string) {
+	w.WriteHeader(http.StatusOK)
+	fmt.Fprintf(w, `<script>
+		console.log('✅ DEBUG: Save successful, closing side pane and reloading');
+		// Close side pane
+		const sidePane = document.getElementById('sidepane-overlay');
+		if (sidePane) {
+			const alpineData = Alpine.$data(sidePane.querySelector('[x-data]'));
+			if (alpineData) {
+				alpineData.show = false;
+				setTimeout(() => sidePane.remove(), 300);
+			}
+		}
+		// Show toast
+		showToast(%s, 'success');
+		// Store the ID to highlight after reload
+		sessionStorage.setItem('highlightItemId', %s);
+		sessionStorage.setItem('highlightAction', %s);
+		// Reload page after short delay
+		setTimeout(() => {
+			console.log('🔄 Reloading page...');
+			window.location.reload();
+		}, 500);
+	</script>`, jsonString(resource.DisplayName+" "+action+" successfully"), jsonString(id), jsonString(action))
 }
 
 // handleDeleteResourceFromDetail handles DELETE requests from the detail view
 func (h *BackOfficeHandler) handleDeleteResourceFromDetail(w http.ResponseWriter, r *http.Request, resource *core.Resource, idStr string) {
-	if resource.ReadOnly {
-		h.writeHTTPError(w, "Resource is read-only", http.StatusForbidden)
+	if !resource.CanDelete() {
+		h.writeHTTPError(w, "Deleting is not allowed", http.StatusForbidden)
 		return
 	}
 
-	id, err := strconv.ParseUint(idStr, 10, 32)
+	id, err := resource.ParseID(idStr)
 	if err != nil {
 		h.writeHTTPError(w, "Invalid ID format", http.StatusBadRequest)
 		return
 	}
 
 	// First check if the resource exists
-	_, err = h.bo.GetAdapter().GetByID(r.Context(), resource, uint(id))
+	_, err = h.bo.GetAdapter().GetByID(r.Context(), resource, id)
 	if err != nil {
 		h.writeHTTPError(w, fmt.Sprintf("%s not found", resource.DisplayName), http.StatusNotFound)
 		return
 	}
 
 	// Perform the deletion
-	if err := h.bo.GetAdapter().Delete(r.Context(), resource, uint(id)); err != nil {
+	if err := h.bo.GetAdapter().Delete(r.Context(), resource, id); err != nil {
 		h.writeHTTPError(w, fmt.Sprintf("Failed to delete %s: %v", resource.DisplayName, err), http.StatusInternalServerError)
 		return
 	}
 
 	// Redirect to list view with success message
-	http.Redirect(w, r, h.bo.GetConfig().BasePath+"/"+resource.Name+"?success=delete&resource="+resource.DisplayName, http.StatusSeeOther)
-}
-
-// formToStruct converts form data to a struct instance
-func (h *BackOfficeHandler) formToStruct(r *http.Request, resource *core.Resource) (interface{}, error) {
-	// Create new instance of the model type
-	item := newInstance(resource.ModelType)
-	val := reflect.ValueOf(item).Elem()
-
-	// Set form values to struct fields
-	for _, field := range resource.Fields {
-		if field.PrimaryKey {
-			continue // Skip ID field for creation
-		}
-
-		formValue := r.FormValue(field.Name)
-		fieldVal := val.FieldByName(field.Name)
-
-		if !fieldVal.IsValid() || !fieldVal.CanSet() {
-			continue
-		}
-
-		if err := h.setFieldValue(fieldVal, formValue, field.Type); err != nil {
-			return nil, fmt.Errorf("error setting field %s: %v", field.Name, err)
-		}
-	}
-
-	return item, nil
-}
-
-// setFieldValue sets a struct field value from a string
-func (h *BackOfficeHandler) setFieldValue(fieldVal reflect.Value, value, fieldType string) error {
-	if value == "" {
-		return nil // Skip empty values
-	}
-
-	switch fieldType {
-	case "string":
-		fieldVal.SetString(value)
-	case "int", "int32", "int64":
-		if intVal, err := strconv.ParseInt(value, 10, 64); err == nil {
-			fieldVal.SetInt(intVal)
-		}
-	case "uint", "uint32", "uint64":
-		if uintVal, err := strconv.ParseUint(value, 10, 64); err == nil {
-			fieldVal.SetUint(uintVal)
-		}
-	case "float32", "float64":
-		if floatVal, err := strconv.ParseFloat(value, 64); err == nil {
-			fieldVal.SetFloat(floatVal)
-		}
-	case "bool":
-		fieldVal.SetBool(value == "true" || value == "on")
-	}
-
-	return nil
+	http.Redirect(w, r, adminPath(r.Context())+"/"+resource.Name+"?success=delete&resource="+resource.DisplayName, http.StatusSeeOther)
 }
 
 // newInstance creates a new instance of the given type
@@ -519,121 +571,80 @@ func newInstance(t reflect.Type) interface{} {
 
 // renderCreateSidePane renders the create form in a side pane
 func (h *BackOfficeHandler) renderCreateSidePane(w http.ResponseWriter, r *http.Request, resource *core.Resource) {
-	title := "Create " + resource.DisplayName
-	formComponent := SidePaneForm(resource, nil, false)
-	sidePaneComponent := SidePane(title, formComponent)
-
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := sidePaneComponent.Render(context.Background(), w); err != nil {
-		h.writeHTTPError(w, "Template rendering error", http.StatusInternalServerError)
+	if !resource.CanCreate() {
+		h.writeHTTPErrorWithToast(w, "Creating is not allowed", http.StatusForbidden, "error")
+		return
 	}
+
+	h.renderSidePane(w, r, resource, newFormState(resource, nil))
 }
 
 // renderEditSidePane renders the edit form in a side pane
 func (h *BackOfficeHandler) renderEditSidePane(w http.ResponseWriter, r *http.Request, resource *core.Resource, idStr string) {
-	id, err := strconv.ParseUint(idStr, 10, 32)
+	if !resource.CanUpdate() {
+		h.writeHTTPErrorWithToast(w, "Resource is read-only", http.StatusForbidden, "error")
+		return
+	}
+
+	id, err := resource.ParseID(idStr)
 	if err != nil {
 		h.writeHTTPError(w, "Invalid ID format", http.StatusBadRequest)
 		return
 	}
 
-	item, err := h.bo.GetAdapter().GetByID(r.Context(), resource, uint(id))
+	item, err := h.bo.GetAdapter().GetByID(r.Context(), resource, id)
 	if err != nil {
 		h.writeHTTPError(w, fmt.Sprintf("Failed to get item: %v", err), http.StatusNotFound)
 		return
 	}
 
-	title := "Edit " + resource.DisplayName
-	formComponent := SidePaneForm(resource, item, true)
-	sidePaneComponent := SidePane(title, formComponent)
+	h.renderSidePane(w, r, resource, newFormState(resource, item))
+}
+
+// renderSidePane answers with status 200 even when the form holds errors,
+// because HTMX only swaps successful responses into the page.
+func (h *BackOfficeHandler) renderSidePane(w http.ResponseWriter, r *http.Request, resource *core.Resource, state formState) {
+	title := "Create " + resource.DisplayName
+	if state.IsEdit() {
+		title = "Edit " + resource.DisplayName
+	}
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := sidePaneComponent.Render(context.Background(), w); err != nil {
+	if err := SidePane(title, sidePaneForm(resource, state)).Render(r.Context(), w); err != nil {
 		h.writeHTTPError(w, "Template rendering error", http.StatusInternalServerError)
 	}
 }
 
 // handleCreateResourceAPI handles API POST requests for creating resources with HTMX response
 func (h *BackOfficeHandler) handleCreateResourceAPI(w http.ResponseWriter, r *http.Request, resource *core.Resource) {
-	fmt.Printf("🔍 DEBUG: handleCreateResourceAPI called for resource: %s\n", resource.Name)
-
-	if resource.ReadOnly {
-		fmt.Printf("❌ DEBUG: Resource %s is read-only\n", resource.Name)
-		h.writeHTTPErrorWithToast(w, "Resource is read-only", http.StatusForbidden, "error")
+	if !resource.CanCreate() {
+		h.writeHTTPErrorWithToast(w, "Creating is not allowed", http.StatusForbidden, "error")
 		return
 	}
 
 	// Parse form data
 	if err := r.ParseForm(); err != nil {
-		fmt.Printf("❌ DEBUG: Failed to parse form: %v\n", err)
 		h.writeHTTPErrorWithToast(w, "Invalid form data", http.StatusBadRequest, "error")
 		return
 	}
-	fmt.Printf("✅ DEBUG: Form data parsed successfully: %v\n", r.Form)
 
-	// Convert form data to struct instance
-	item, err := h.formToStruct(r, resource)
-	if err != nil {
-		fmt.Printf("❌ DEBUG: Failed to convert form to struct: %v\n", err)
-		h.writeHTTPErrorWithToast(w, fmt.Sprintf("Invalid data format: %v", err), http.StatusBadRequest, "error")
+	item, state := h.createRecord(r, resource)
+	if !state.valid() {
+		h.renderSidePane(w, r, resource, state)
 		return
 	}
-	fmt.Printf("✅ DEBUG: Form converted to struct: %+v\n", item)
 
-	// Validate data
-	if err := h.bo.GetAdapter().ValidateData(resource, item); err != nil {
-		fmt.Printf("❌ DEBUG: Validation failed: %v\n", err)
-		h.writeHTTPErrorWithToast(w, fmt.Sprintf("Validation error: %v", err), http.StatusBadRequest, "error")
-		return
-	}
-	fmt.Printf("✅ DEBUG: Data validation passed\n")
-
-	// Create item
-	if err := h.bo.GetAdapter().Create(r.Context(), resource, item); err != nil {
-		fmt.Printf("❌ DEBUG: Failed to create item: %v\n", err)
-		h.writeHTTPErrorWithToast(w, fmt.Sprintf("Failed to create item: %v", err), http.StatusInternalServerError, "error")
-		return
-	}
-	fmt.Printf("✅ DEBUG: Item created successfully\n")
-
-	// Get the ID of the created item
-	createdID := core.GetFieldValue(item, resource.IDField)
-	fmt.Printf("✅ DEBUG: Created item ID: %v\n", createdID)
-
-	w.WriteHeader(http.StatusOK)
-	// Return a script to close the side pane, show toast, and reload with highlight
-	fmt.Fprintf(w, `<script>
-		console.log('✅ DEBUG: Create successful, closing side pane and reloading');
-		// Close side pane
-		const sidePane = document.getElementById('sidepane-overlay');
-		if (sidePane) {
-			const alpineData = Alpine.$data(sidePane.querySelector('[x-data]'));
-			if (alpineData) {
-				alpineData.show = false;
-				setTimeout(() => sidePane.remove(), 300);
-			}
-		}
-		// Show toast
-		showToast('%s created successfully', 'success');
-		// Store the ID to highlight after reload
-		sessionStorage.setItem('highlightItemId', '%v');
-		sessionStorage.setItem('highlightAction', 'created');
-		// Reload page after short delay
-		setTimeout(() => {
-			console.log('🔄 Reloading page...');
-			window.location.reload();
-		}, 500);
-	</script>`, resource.DisplayName, createdID)
+	writeSavedScript(w, resource, recordID(resource, item), "created")
 }
 
 // handleUpdateResourceAPI handles API PUT/POST requests for updating resources with HTMX response
 func (h *BackOfficeHandler) handleUpdateResourceAPI(w http.ResponseWriter, r *http.Request, resource *core.Resource, idStr string) {
-	if resource.ReadOnly {
+	if !resource.CanUpdate() {
 		h.writeHTTPErrorWithToast(w, "Resource is read-only", http.StatusForbidden, "error")
 		return
 	}
 
-	id, err := strconv.ParseUint(idStr, 10, 32)
+	id, err := resource.ParseID(idStr)
 	if err != nil {
 		h.writeHTTPErrorWithToast(w, "Invalid ID format", http.StatusBadRequest, "error")
 		return
@@ -645,55 +656,24 @@ func (h *BackOfficeHandler) handleUpdateResourceAPI(w http.ResponseWriter, r *ht
 		return
 	}
 
-	// Convert form data to struct instance
-	item, err := h.formToStruct(r, resource)
-	if err != nil {
-		h.writeHTTPErrorWithToast(w, fmt.Sprintf("Invalid data format: %v", err), http.StatusBadRequest, "error")
+	if state := h.updateRecord(r, resource, id, url.PathEscape(idStr)); !state.valid() {
+		h.renderSidePane(w, r, resource, state)
 		return
 	}
 
-	// Update item
-	if err := h.bo.GetAdapter().Update(r.Context(), resource, uint(id), item); err != nil {
-		h.writeHTTPErrorWithToast(w, fmt.Sprintf("Failed to update item: %v", err), http.StatusInternalServerError, "error")
-		return
-	}
-
-	w.WriteHeader(http.StatusOK)
-	// Return a script to close the side pane, show toast, and reload with highlight
-	fmt.Fprintf(w, `<script>
-		console.log('✅ DEBUG: Update successful, closing side pane and reloading');
-		// Close side pane
-		const sidePane = document.getElementById('sidepane-overlay');
-		if (sidePane) {
-			const alpineData = Alpine.$data(sidePane.querySelector('[x-data]'));
-			if (alpineData) {
-				alpineData.show = false;
-				setTimeout(() => sidePane.remove(), 300);
-			}
-		}
-		// Show toast
-		showToast('%s updated successfully', 'success');
-		// Store the ID to highlight after reload
-		sessionStorage.setItem('highlightItemId', '%s');
-		sessionStorage.setItem('highlightAction', 'updated');
-		// Reload page after short delay
-		setTimeout(() => {
-			console.log('🔄 Reloading page...');
-			window.location.reload();
-		}, 500);
-	</script>`, resource.DisplayName, idStr)
+	writeSavedScript(w, resource, url.PathEscape(idStr), "updated")
 }
 
 // handleRelatedItemsModal handles requests for showing related items in a modal
 func (h *BackOfficeHandler) handleRelatedItemsModal(w http.ResponseWriter, r *http.Request, resource *core.Resource, idStr, fieldName string) {
-	id, err := strconv.ParseUint(idStr, 10, 32)
+	id, err := resource.ParseID(idStr)
 	if err != nil {
 		h.writeHTTPError(w, "Invalid ID format", http.StatusBadRequest)
 		return
 	}
 
 	// Get the parent item with preloaded relationships
-	item, err := h.bo.GetAdapter().GetByID(r.Context(), resource, uint(id))
+	item, err := h.bo.GetAdapter().GetByID(r.Context(), resource, id)
 	if err != nil {
 		h.writeHTTPError(w, fmt.Sprintf("Failed to get item: %v", err), http.StatusNotFound)
 		return
@@ -737,7 +717,7 @@ func (h *BackOfficeHandler) handleRelatedItemsModal(w http.ResponseWriter, r *ht
 	modalComponent := RelatedItemsModal(title, items, relatedResource, fieldName)
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := modalComponent.Render(context.Background(), w); err != nil {
+	if err := modalComponent.Render(r.Context(), w); err != nil {
 		h.writeHTTPError(w, "Template rendering error", http.StatusInternalServerError)
 	}
 }
@@ -775,48 +755,38 @@ func (h *BackOfficeHandler) loginHandler(w http.ResponseWriter, r *http.Request)
 
 	if r.Method == http.MethodPost {
 		// Process login
-		fmt.Printf("🔐 DEBUG: Processing login form submission\n")
 		if err := r.ParseForm(); err != nil {
-			fmt.Printf("❌ DEBUG: Failed to parse form: %v\n", err)
 			h.writeHTTPError(w, "Invalid form data", http.StatusBadRequest)
 			return
 		}
 
 		username := r.FormValue("username")
 		password := r.FormValue("password")
-		fmt.Printf("🔐 DEBUG: Login attempt - Username: '%s', Password length: %d\n", username, len(password))
 
 		// Authenticate user
 		user, err := authConfig.Authenticator(r.Context(), username, password)
 		if err != nil {
-			fmt.Printf("❌ DEBUG: Authentication failed: %v\n", err)
+			slog.Warn("login failed", "username", username, "reason", err)
 			// Login failed - show form with error
 			h.renderLoginFormWithError(w, r, "Invalid username or password")
 			return
 		}
-		fmt.Printf("✅ DEBUG: Authentication successful for user: %s\n", user.Username)
 
 		// Create session
-		fmt.Printf("🔐 DEBUG: Creating session for user: %s\n", user.Username)
 		sessionID, err := authConfig.SessionStore.CreateSession(r.Context(), user)
 		if err != nil {
-			fmt.Printf("❌ DEBUG: Failed to create session: %v\n", err)
+			slog.Error("creating session", "username", user.Username, "reason", err)
 			h.writeHTTPError(w, "Failed to create session", http.StatusInternalServerError)
 			return
 		}
-		fmt.Printf("✅ DEBUG: Session created with ID: %s\n", sessionID)
 
 		// Set session cookie
 		cookie := auth.CreateSessionCookie(sessionID)
-		fmt.Printf("🔐 DEBUG: Setting session cookie: %s\n", cookie.String())
+		cookie.Secure = authConfig.SecureCookies
 		http.SetCookie(w, cookie)
 
 		// Redirect to original page or admin home
-		redirectURL := r.FormValue("return")
-		if redirectURL == "" {
-			redirectURL = authConfig.LoginRedirect
-		}
-		fmt.Printf("🔐 DEBUG: Redirecting to: %s\n", redirectURL)
+		redirectURL := localRedirect(r.FormValue("return"), panelRedirect(r.Context(), authConfig.LoginRedirect))
 		http.Redirect(w, r, redirectURL, http.StatusSeeOther)
 		return
 	}
@@ -832,8 +802,13 @@ func (h *BackOfficeHandler) logoutHandler(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
 	// Get current session to delete it
-	if cookie, err := r.Cookie("backoffice_session"); err == nil {
+	if cookie, err := r.Cookie(auth.SessionCookieName); err == nil {
 		authConfig.SessionStore.DeleteSession(r.Context(), cookie.Value)
 	}
 
@@ -841,7 +816,7 @@ func (h *BackOfficeHandler) logoutHandler(w http.ResponseWriter, r *http.Request
 	http.SetCookie(w, auth.DeleteSessionCookie())
 
 	// Redirect to logout page
-	http.Redirect(w, r, authConfig.LogoutRedirect, http.StatusSeeOther)
+	http.Redirect(w, r, panelRedirect(r.Context(), authConfig.LogoutRedirect), http.StatusSeeOther)
 }
 
 // renderLoginForm renders the login form
@@ -853,51 +828,10 @@ func (h *BackOfficeHandler) renderLoginForm(w http.ResponseWriter, r *http.Reque
 func (h *BackOfficeHandler) renderLoginFormWithError(w http.ResponseWriter, r *http.Request, errorMsg string) {
 	returnURL := r.URL.Query().Get("return")
 
-	// For now, render a simple HTML form
-	// TODO: Replace with templ component in next task
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	fmt.Fprintf(w, `<!DOCTYPE html>
-<html>
-<head>
-    <title>Login - %s</title>
-    <style>
-        body { font-family: sans-serif; margin: 40px; }
-        .login-form { max-width: 400px; margin: 0 auto; }
-        .form-group { margin-bottom: 15px; }
-        label { display: block; margin-bottom: 5px; }
-        input[type=text], input[type=password] { width: 100%%; padding: 8px; border: 1px solid #ccc; }
-        button { background: #007bff; color: white; padding: 10px 20px; border: none; cursor: pointer; }
-        .error { color: red; margin-bottom: 15px; }
-    </style>
-</head>
-<body>
-    <div class="login-form">
-        <h1>Login to %s</h1>
-        %s
-        <form method="post">
-            <input type="hidden" name="return" value="%s">
-            <div class="form-group">
-                <label>Username:</label>
-                <input type="text" name="username" required>
-            </div>
-            <div class="form-group">
-                <label>Password:</label>
-                <input type="password" name="password" required>
-            </div>
-            <button type="submit">Login</button>
-        </form>
-    </div>
-</body>
-</html>`,
-		h.bo.GetConfig().Title,
-		h.bo.GetConfig().Title,
-		func() string {
-			if errorMsg != "" {
-				return fmt.Sprintf(`<div class="error">%s</div>`, errorMsg)
-			}
-			return ""
-		}(),
-		returnURL)
+	if err := LoginPage(h.bo.GetConfig().Title, errorMsg, returnURL).Render(r.Context(), w); err != nil {
+		h.writeHTTPError(w, "Template rendering error", http.StatusInternalServerError)
+	}
 }
 
 // parseQueryFromRequest parses HTTP request parameters into a Query struct
@@ -986,20 +920,25 @@ func (h *BackOfficeHandler) handleCustomAction(w http.ResponseWriter, r *http.Re
 	}
 
 	// Parse ID
-	id, err := strconv.ParseUint(idStr, 10, 32)
+	id, err := resource.ParseID(idStr)
 	if err != nil {
 		h.writeHTTPErrorWithToast(w, "Invalid ID format", http.StatusBadRequest, "error")
 		return
 	}
 
+	if action.Input != nil {
+		h.runInputAction(w, r, resource, *action, id, idStr)
+		return
+	}
+
 	// Execute the action
-	if err := action.Handler(r.Context(), uint(id)); err != nil {
+	if err := action.Handler(r.Context(), id); err != nil {
 		h.writeHTTPErrorWithToast(w, fmt.Sprintf("Action failed: %v", err), http.StatusInternalServerError, "error")
 		return
 	}
 
 	// Success - send toast notification
-	w.Header().Set("HX-Trigger", fmt.Sprintf(`{"showToast": {"message": "%s completed successfully", "type": "success"}}`, action.Title))
+	setToast(w, action.Title+" completed successfully", "success")
 	w.WriteHeader(http.StatusOK)
 }
 
@@ -1010,7 +949,7 @@ func (h *BackOfficeHandler) renderLoadMoreRows(w http.ResponseWriter, r *http.Re
 	// Render only the additional rows
 	for _, item := range result.Items {
 		rowComponent := ListRow(resource, item)
-		if err := rowComponent.Render(context.Background(), w); err != nil {
+		if err := rowComponent.Render(r.Context(), w); err != nil {
 			h.writeHTTPError(w, "Template rendering error", http.StatusInternalServerError)
 			return
 		}
@@ -1020,7 +959,7 @@ func (h *BackOfficeHandler) renderLoadMoreRows(w http.ResponseWriter, r *http.Re
 	if result.HasMore {
 		nextQuery := result.Query.NextPage()
 		// Use AdminURLBuilder to construct URL, preserving all user parameters
-		loadMoreURL := NewAdminURL(resource.Name).
+		loadMoreURL := newAdminURL(adminPath(r.Context()), resource.Name).
 			PreserveFromRequest(r).
 			WithPagination(nextQuery.Pagination.Offset, nextQuery.Pagination.Limit).
 			WithLoadMore().
@@ -1036,6 +975,6 @@ func (h *BackOfficeHandler) renderLoadMoreRows(w http.ResponseWriter, r *http.Re
 					Load More (%d more available)
 				</button>
 			</td>
-		</tr>`, len(resource.Fields)+1, loadMoreURL, result.TotalCount-int64(result.Query.Pagination.Offset+len(result.Items)))
+		</tr>`, len(resource.Fields)+1, html.EscapeString(loadMoreURL), result.TotalCount-int64(result.Query.Pagination.Offset+len(result.Items)))
 	}
 }

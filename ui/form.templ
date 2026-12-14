@@ -1,23 +1,26 @@
 package ui
 
 import "github.com/preslavrachev/backoffice/core"
-import "fmt"
 
 templ Form(resource *core.Resource, item interface{}, isEdit bool) {
+	@formPage(resource, recordState(resource, item, isEdit))
+}
+
+templ formPage(resource *core.Resource, state formState) {
 	<div class="max-w-2xl mx-auto">
 		<div class="bg-white shadow-sm border border-gray-200 rounded-lg overflow-hidden">
 			<div class="px-6 py-5 border-b border-gray-200">
 				<div class="flex items-center justify-between">
 					<div>
 						<h1 class="text-2xl font-semibold text-gray-900">
-							if isEdit {
+							if state.IsEdit() {
 								Edit { resource.DisplayName }
 							} else {
 								Create { resource.DisplayName }
 							}
 						</h1>
 						<p class="mt-1 text-sm text-gray-500">
-							if isEdit {
+							if state.IsEdit() {
 								Update the information below and click save when you're done.
 							} else {
 								Fill out the form below to create a new { resource.DisplayName }.
@@ -35,20 +38,23 @@ templ Form(resource *core.Resource, item interface{}, isEdit bool) {
 			</div>
 			
 			<div class="px-6 py-6">
-				if isEdit && item != nil {
-					<form method="POST" action={ templ.URL("/admin/" + resource.Name + "/" + fmt.Sprintf("%v", core.GetFieldValue(item, resource.IDField)) + "/edit") } 
+				@formError(state.Error)
+				if state.IsEdit() {
+					<form method="POST" action={ templ.URL(adminPath(ctx) + "/" + resource.Name + "/" + state.ID + "/edit") } 
 					      class="space-y-6" x-data="{ loading: false }" 
 					      @submit="loading = true">
+						@CSRFField()
 						<input type="hidden" name="_method" value="PUT"/>
-						@FormFields(resource, item, isEdit)
-						@FormButtons(resource.DisplayName, isEdit)
+						@formFields(resource, state)
+						@FormButtons(resource.DisplayName, true)
 					</form>
 				} else {
-					<form method="POST" action={ templ.URL("/admin/" + resource.Name) } 
+					<form method="POST" action={ templ.URL(adminPath(ctx) + "/" + resource.Name) } 
 					      class="space-y-6" x-data="{ loading: false }" 
 					      @submit="loading = true">
-						@FormFields(resource, item, isEdit)
-						@FormButtons(resource.DisplayName, isEdit)
+						@CSRFField()
+						@formFields(resource, state)
+						@FormButtons(resource.DisplayName, false)
 					</form>
 				}
 			</div>
@@ -56,19 +62,41 @@ templ Form(resource *core.Resource, item interface{}, isEdit bool) {
 	</div>
 }
 
+templ formError(message string) {
+	if message != "" {
+		<div class="mb-4 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" data-pw="form-error">{ message }</div>
+	}
+}
+
+templ fieldError(message string) {
+	if message != "" {
+		<p class="text-sm text-red-600" data-pw="field-error">{ message }</p>
+	}
+}
+
 templ FormFields(resource *core.Resource, item interface{}, isEdit bool) {
+	@formFields(resource, recordState(resource, item, isEdit))
+}
+
+templ formFields(resource *core.Resource, state formState) {
 	for _, field := range resource.Fields {
-		if !field.PrimaryKey {
+		if !field.PrimaryKey || (!state.IsEdit() && resource.AsksForID()) {
 			<div class="space-y-1" data-pw={ "field-group-" + field.Name }>
 				<label for={ field.Name } class="block text-sm font-medium text-gray-700" data-pw={ "label-" + field.Name }>
 					{ field.DisplayName }
-					if field.Required {
+					if field.Required || field.PrimaryKey {
 						<span class="text-red-500 ml-1">*</span>
 					}
 				</label>
 				<div>
-					@FormField(field, getFieldValue(item, field.Name, isEdit))
+					if field.PrimaryKey {
+						<input type="text" name={ field.Name } id={ field.Name } value={ state.Values[field.Name] } required
+							class="block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm sm:text-sm" data-pw={ "input-" + field.Name }/>
+					} else {
+						@FormField(field, state.Values[field.Name])
+					}
 				</div>
+				@fieldError(state.Errors[field.Name])
 				if field.Type != "" {
 					<p class="text-xs text-gray-500">Type: { field.Type }</p>
 				}
@@ -77,14 +105,17 @@ templ FormFields(resource *core.Resource, item interface{}, isEdit bool) {
 	}
 }
 
-func getFieldValue(item interface{}, fieldName string, isEdit bool) string {
-	if isEdit && item != nil {
-		return fmt.Sprintf("%v", core.GetFieldValue(item, fieldName))
-	}
-	return ""
-}
-
 templ FormField(field core.FieldInfo, value string) {
+	if field.IsJSON {
+		<textarea name={ field.Name } id={ field.Name } rows="8" spellcheck="false"
+		       if field.Required {
+		       	required
+		       }
+		       if field.ReadOnly {
+		       	readonly
+		       }
+		       class="block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm font-mono text-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500" data-pw={ "input-" + field.Name }>{ value }</textarea>
+	} else {
 	switch field.Type {
 		case "bool":
 			<div class="flex items-center">
@@ -96,6 +127,7 @@ templ FormField(field core.FieldInfo, value string) {
 				       	checked
 				       }
 				       class="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded" data-pw={ "input-" + field.Name }/>
+				<input type="hidden" name={ field.Name } value="false"/>
 			</div>
 		case "int", "int32", "int64", "uint", "uint32", "uint64":
 			<input type="number" 
@@ -146,6 +178,7 @@ templ FormField(field core.FieldInfo, value string) {
 			       	readonly
 			       }
 			       class="block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm placeholder-gray-400 focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm" data-pw={ "input-" + field.Name }/>
+	}
 	}
 }
 

@@ -26,7 +26,7 @@ You just saved 3 days. Use them to build features customers actually pay for.
 
 - **Minimal Dependencies**: Only templ (UI), strcase (naming), godotenv (config), plus your database driver
 - **Pure sql.DB Support**: Works with standard library `database/sql` - no ORM required
-- **Universal Database Support**: Works with SQLite, PostgreSQL, MySQL, and other SQL databases
+- **Universal Database Support**: SQLite and MySQL by default, PostgreSQL with `sqladapter.WithDialect(sqladapter.Postgres)`
 - **Selective Resource Registration**: Only explicitly registered structs appear in admin panel
 - **Smart Resource Naming**: Auto-generated display names with intelligent pluralization
 - **Full CRUD Operations**: Create, read, update, delete with form validation and pagination
@@ -34,7 +34,12 @@ You just saved 3 days. Use them to build features customers actually pay for.
 - **Modern UI**: Tailwind CSS styling with HTMX interactivity
 - **Type-Safe Templates**: Pre-compiled templ components for reliable rendering
 - **Fluent API**: Easy resource registration with method chaining
-- **Relationship Support**: Many-to-one relationships with multiple display patterns
+- **Relationship Support**: Many-to-one and many-to-many (join table) relationships
+- **Typed Keys and JSON Fields**: Generated UUIDs, custom ID generators, string keys, json/jsonb columns
+- **Actions With Input**: Typed input forms for custom actions, with validation
+- **Custom Pages**: Your own handlers in the admin nav, rendered inside the admin layout
+- **Write Limits and Hooks**: Read-only, no-create, no-delete per resource; a before-save hook
+- **CSRF Protection**: Every state-changing request, plain forms and HTMX alike
 - **Authentication Middleware**: Pluggable auth system (basic auth, no auth, custom)
 - **Derived Fields**: Dynamic fields calculated at runtime
 - **Custom Actions**: Define custom operations (activate, export, bulk update, etc.) on resources
@@ -199,8 +204,10 @@ admin.RegisterResource(&User{}).
 
 ## Adapters
 
-**Built-in**: SQL adapter using pure `database/sql` (SQLite, PostgreSQL, MySQL)
+**Built-in**: SQL adapter using pure `database/sql` (SQLite and MySQL by default; for PostgreSQL pass `sqladapter.WithDialect(sqladapter.Postgres)`)
 **Custom**: Implement `core.Adapter` interface for other data sources
+
+See [docs/configuration.md](docs/configuration.md) for every option.
 
 ## Contributing
 
@@ -212,8 +219,10 @@ Modify `.templ` files → run `templ generate` → commit both `.templ` and `*_t
 ## What's Implemented
 
 ✅ Full CRUD with pagination, sorting, validation
-✅ Many-to-one relationships, derived fields, custom actions
-✅ Basic auth, session management
+✅ Many-to-one and many-to-many relationships, derived fields
+✅ Custom actions (with typed input), custom pages, before-save hook
+✅ PostgreSQL dialect, generated/typed primary keys, JSON fields
+✅ Basic auth, session management, CSRF protection
 ✅ HTMX-powered UI, Tailwind CSS
 
-❌ Not yet: Many-to-many relationships, file uploads, RBAC
+❌ Not yet: file uploads, RBAC

@@ -43,6 +43,10 @@ type AuthConfig struct {
 
 	// LogoutRedirect is the path to redirect to after logout
 	LogoutRedirect string
+
+	// SecureCookies restricts the session and CSRF cookies to HTTPS. Set it
+	// when TLS ends at a proxy in front of the app.
+	SecureCookies bool
 }
 
 // SessionStore defines the interface for session management

@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/subtle"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/preslavrachev/backoffice/config"
@@ -23,28 +22,15 @@ func WithBasicAuth(users map[string]BasicAuthUser) AuthConfig {
 	sessionStore := NewMemorySessionStore()
 
 	authenticator := func(ctx context.Context, username, password string) (*AuthUser, error) {
-		fmt.Printf("🔐 DEBUG: BasicAuth - Checking username: '%s'\n", username)
-		fmt.Printf("🔐 DEBUG: BasicAuth - Available users: %v\n", func() []string {
-			var usernames []string
-			for u := range users {
-				usernames = append(usernames, u)
-			}
-			return usernames
-		}())
-
 		user, exists := users[username]
 		if !exists {
-			fmt.Printf("❌ DEBUG: BasicAuth - User '%s' not found\n", username)
 			return nil, errors.New("user not found")
 		}
-		fmt.Printf("✅ DEBUG: BasicAuth - User '%s' found\n", username)
 
 		// Use constant time comparison to prevent timing attacks
 		if subtle.ConstantTimeCompare([]byte(password), []byte(user.Password)) != 1 {
-			fmt.Printf("❌ DEBUG: BasicAuth - Password mismatch for user '%s' (expected: '%s', got: '%s')\n", username, user.Password, password)
 			return nil, errors.New("invalid password")
 		}
-		fmt.Printf("✅ DEBUG: BasicAuth - Password correct for user '%s'\n", username)
 
 		// Return the configured AuthUser
 		return &user.User, nil

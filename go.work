@@ -4,4 +4,7 @@ use .
 
 use ./examples/sql-example
 
-use ./e2e_testing
+use (
+	./e2e_testing
+	./pgtest
+)

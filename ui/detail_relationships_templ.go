@@ -5,11 +5,11 @@ package ui
 
 //lint:file-ignore SA4006 This context is only used if a nested component is present.
 
+import "github.com/a-h/templ"
+import templruntime "github.com/a-h/templ/runtime"
+
 import (
 	"fmt"
-
-	"github.com/a-h/templ"
-	templruntime "github.com/a-h/templ/runtime"
 	"github.com/preslavrachev/backoffice/core"
 )
 
@@ -54,9 +54,9 @@ func CardBasedRelationshipPanel(item interface{}, field core.FieldInfo, resource
 				return templ_7745c5c3_Err
 			}
 			var templ_7745c5c3_Var3 string
-			templ_7745c5c3_Var3, templ_7745c5c3_Err = templ.JoinStringErrs("/admin/" + resourceName + "/" + getRelationshipFieldValue(item, "ID") + "/change-" + field.Relationship.RelatedModel)
+			templ_7745c5c3_Var3, templ_7745c5c3_Err = templ.JoinStringErrs(adminPath(ctx) + "/" + resourceName + "/" + getRelationshipFieldValue(item, "ID") + "/change-" + field.Relationship.RelatedModel)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `ui/detail_relationships.templ`, Line: 16, Col: 132}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `ui/detail_relationships.templ`, Line: 16, Col: 143}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var3))
 			if templ_7745c5c3_Err != nil {
@@ -219,9 +219,9 @@ func CardBasedRelationshipPanel(item interface{}, field core.FieldInfo, resource
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var12 string
-				templ_7745c5c3_Var12, templ_7745c5c3_Err = templ.JoinStringErrs("/admin/" + field.Relationship.RelatedModel + "/" + getRelationshipFieldValue(item, field.Relationship.ForeignKey))
+				templ_7745c5c3_Var12, templ_7745c5c3_Err = templ.JoinStringErrs(adminPath(ctx) + "/" + field.Relationship.RelatedModel + "/" + getRelationshipFieldValue(item, field.Relationship.ForeignKey))
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `ui/detail_relationships.templ`, Line: 92, Col: 130}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `ui/detail_relationships.templ`, Line: 92, Col: 141}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var12))
 				if templ_7745c5c3_Err != nil {
@@ -245,9 +245,9 @@ func CardBasedRelationshipPanel(item interface{}, field core.FieldInfo, resource
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var14 string
-				templ_7745c5c3_Var14, templ_7745c5c3_Err = templ.JoinStringErrs("/admin/" + resourceName + "?" + field.Relationship.ForeignKey + "=" + getRelationshipFieldValue(item, field.Relationship.ForeignKey))
+				templ_7745c5c3_Var14, templ_7745c5c3_Err = templ.JoinStringErrs(adminPath(ctx) + "/" + resourceName + "?" + field.Relationship.ForeignKey + "=" + getRelationshipFieldValue(item, field.Relationship.ForeignKey))
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `ui/detail_relationships.templ`, Line: 98, Col: 149}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `ui/detail_relationships.templ`, Line: 98, Col: 160}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var14))
 				if templ_7745c5c3_Err != nil {
@@ -276,9 +276,9 @@ func CardBasedRelationshipPanel(item interface{}, field core.FieldInfo, resource
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var16 string
-				templ_7745c5c3_Var16, templ_7745c5c3_Err = templ.JoinStringErrs("/admin/" + resourceName + "/" + getRelationshipFieldValue(item, "ID") + "/assign-" + field.Relationship.RelatedModel)
+				templ_7745c5c3_Var16, templ_7745c5c3_Err = templ.JoinStringErrs(adminPath(ctx) + "/" + resourceName + "/" + getRelationshipFieldValue(item, "ID") + "/assign-" + field.Relationship.RelatedModel)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `ui/detail_relationships.templ`, Line: 105, Col: 133}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `ui/detail_relationships.templ`, Line: 105, Col: 144}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var16))
 				if templ_7745c5c3_Err != nil {
@@ -422,9 +422,9 @@ func InlineRelationshipEditor(item interface{}, field core.FieldInfo, resourceNa
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var25 string
-				templ_7745c5c3_Var25, templ_7745c5c3_Err = templ.JoinStringErrs("/admin/" + resourceName + "/" + getRelationshipFieldValue(item, "ID") + "/" + field.Name + "-editor")
+				templ_7745c5c3_Var25, templ_7745c5c3_Err = templ.JoinStringErrs(adminPath(ctx) + "/" + resourceName + "/" + getRelationshipFieldValue(item, "ID") + "/" + field.Name + "-editor")
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `ui/detail_relationships.templ`, Line: 141, Col: 117}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `ui/detail_relationships.templ`, Line: 141, Col: 128}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var25))
 				if templ_7745c5c3_Err != nil {
@@ -521,9 +521,9 @@ func InlineRelationshipEditor(item interface{}, field core.FieldInfo, resourceNa
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var31 string
-				templ_7745c5c3_Var31, templ_7745c5c3_Err = templ.JoinStringErrs("/admin/" + resourceName + "/" + getRelationshipFieldValue(item, "ID") + "/" + field.Name + "-editor")
+				templ_7745c5c3_Var31, templ_7745c5c3_Err = templ.JoinStringErrs(adminPath(ctx) + "/" + resourceName + "/" + getRelationshipFieldValue(item, "ID") + "/" + field.Name + "-editor")
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `ui/detail_relationships.templ`, Line: 175, Col: 117}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `ui/detail_relationships.templ`, Line: 175, Col: 128}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var31))
 				if templ_7745c5c3_Err != nil {
@@ -696,9 +696,9 @@ func SidebarRelationshipSummary(item interface{}, field core.FieldInfo, resource
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var41 string
-				templ_7745c5c3_Var41, templ_7745c5c3_Err = templ.JoinStringErrs("/admin/" + resourceName + "/" + getRelationshipFieldValue(item, "ID") + "/change-" + field.Relationship.RelatedModel)
+				templ_7745c5c3_Var41, templ_7745c5c3_Err = templ.JoinStringErrs(adminPath(ctx) + "/" + resourceName + "/" + getRelationshipFieldValue(item, "ID") + "/change-" + field.Relationship.RelatedModel)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `ui/detail_relationships.templ`, Line: 228, Col: 133}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `ui/detail_relationships.templ`, Line: 228, Col: 144}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var41))
 				if templ_7745c5c3_Err != nil {
@@ -722,9 +722,9 @@ func SidebarRelationshipSummary(item interface{}, field core.FieldInfo, resource
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var43 string
-				templ_7745c5c3_Var43, templ_7745c5c3_Err = templ.JoinStringErrs("/admin/" + field.Relationship.RelatedModel + "/" + getRelationshipFieldValue(item, field.Relationship.ForeignKey))
+				templ_7745c5c3_Var43, templ_7745c5c3_Err = templ.JoinStringErrs(adminPath(ctx) + "/" + field.Relationship.RelatedModel + "/" + getRelationshipFieldValue(item, field.Relationship.ForeignKey))
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `ui/detail_relationships.templ`, Line: 234, Col: 130}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `ui/detail_relationships.templ`, Line: 234, Col: 141}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var43))
 				if templ_7745c5c3_Err != nil {
@@ -766,9 +766,9 @@ func SidebarRelationshipSummary(item interface{}, field core.FieldInfo, resource
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var46 string
-				templ_7745c5c3_Var46, templ_7745c5c3_Err = templ.JoinStringErrs("/admin/" + resourceName + "/" + getRelationshipFieldValue(item, "ID") + "/assign-" + field.Relationship.RelatedModel)
+				templ_7745c5c3_Var46, templ_7745c5c3_Err = templ.JoinStringErrs(adminPath(ctx) + "/" + resourceName + "/" + getRelationshipFieldValue(item, "ID") + "/assign-" + field.Relationship.RelatedModel)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `ui/detail_relationships.templ`, Line: 250, Col: 133}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `ui/detail_relationships.templ`, Line: 250, Col: 144}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var46))
 				if templ_7745c5c3_Err != nil {

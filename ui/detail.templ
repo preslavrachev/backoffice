@@ -2,6 +2,7 @@ package ui
 
 import "github.com/preslavrachev/backoffice/core"
 import "fmt"
+import "reflect"
 
 templ Detail(resource *core.Resource, item interface{}) {
 	<div class="bg-white shadow rounded-lg">
@@ -12,11 +13,15 @@ templ Detail(resource *core.Resource, item interface{}) {
 				</h2>
 			</div>
 			<div class="flex space-x-2 items-center">
-				<a href={ templ.URL("/admin/" + resource.Name) }
+				<a href={ templ.URL(adminPath(ctx) + "/" + resource.Name) }
 				   class="bg-gray-600 text-white px-4 py-2 rounded hover:bg-gray-700 transition-colors">← Back to List</a>
-				<a href={ templ.URL("/admin/" + resource.Name + "/" + fmt.Sprintf("%v", core.GetFieldValue(item, resource.IDField)) + "/edit") }
-				   class="bg-yellow-600 text-white px-4 py-2 rounded hover:bg-yellow-700 transition-colors">Edit</a>
-				@DeleteButton(resource, item)
+				if resource.CanUpdate() {
+					<a href={ templ.URL(adminPath(ctx) + "/" + resource.Name + "/" + recordID(resource, item) + "/edit") }
+					   class="bg-yellow-600 text-white px-4 py-2 rounded hover:bg-yellow-700 transition-colors">Edit</a>
+				}
+				if resource.CanDelete() {
+					@DeleteButton(resource, item)
+				}
 				if len(resource.Actions) > 0 {
 					@DetailActionDropdown(resource, item)
 				}
@@ -77,12 +82,12 @@ templ Detail(resource *core.Resource, item interface{}) {
 				}
 				
 				<!-- If no relationships, show a placeholder or other info -->
-				if !hasRelationshipFields(resource) {
+				if !hasRelationshipFields(resource) && resource.CanUpdate() {
 					<div class="bg-white shadow-sm rounded-lg border border-gray-200 p-6">
 						<h3 class="text-sm font-medium text-gray-900 mb-2">Quick Actions</h3>
 						<div class="space-y-2">
 							<button 
-								hx-get={ "/admin/api/" + resource.Name + "/" + fmt.Sprintf("%v", core.GetFieldValue(item, resource.IDField)) + "/edit" }
+								hx-get={ adminPath(ctx) + "/api/" + resource.Name + "/" + recordID(resource, item) + "/edit" }
 								hx-target="body"
 								hx-swap="beforeend"
 								class="w-full flex justify-center py-2 px-3 border border-gray-300 rounded-md shadow-sm text-sm font-medium text-gray-700 bg-white hover:bg-gray-50">
@@ -93,6 +98,10 @@ templ Detail(resource *core.Resource, item interface{}) {
 				}
 			</div>
 		</div>
+		
+		for _, relation := range resource.ManyToMany {
+			@linksPlaceholder(relation.Name, adminPath(ctx) + "/api/" + resource.Name + "/" + recordID(resource, item) + "/links/" + relation.Name)
+		}
 		
 		<!-- Hidden containers for dynamic content -->
 		<div id="relationship-editor"></div>
@@ -106,6 +115,7 @@ templ DeleteButton(resource *core.Resource, item interface{}) {
 	<form method="POST" 
 		  x-data="{ showModal: false, deleting: false }"
 		  @submit="if (!confirm('Are you sure you want to delete this ' + '{ resource.DisplayName }' + '? This action cannot be undone.')) { event.preventDefault() }">
+		@CSRFField()
 		<input type="hidden" name="_method" value="DELETE"/>
 		<button type="submit"
 				:disabled="deleting"
@@ -117,6 +127,9 @@ templ DeleteButton(resource *core.Resource, item interface{}) {
 }
 
 templ FormatFieldValue(field core.FieldInfo, value interface{}) {
+	if field.IsJSON {
+		<pre class="max-h-96 overflow-auto rounded bg-gray-50 p-3 text-xs text-gray-900">{ formValue(reflect.ValueOf(value), true) }</pre>
+	} else {
 	switch field.Type {
 		case "bool":
 			if fmt.Sprintf("%v", value) == "true" {
@@ -138,6 +151,7 @@ templ FormatFieldValue(field core.FieldInfo, value interface{}) {
 					<span class="text-gray-400 italic">N/A</span>
 				}
 			</span>
+	}
 	}
 }
 
@@ -175,15 +189,7 @@ templ DetailActionDropdown(resource *core.Resource, item interface{}) {
 		     style="display: none;">
 			<div class="py-1" role="menu">
 				for _, action := range resource.Actions {
-					<button
-						hx-post={ "/admin/api/" + resource.Name + "/" + fmt.Sprintf("%v", core.GetFieldValue(item, resource.IDField)) + "/action" }
-						hx-vals={ fmt.Sprintf(`{"action_id": "%s"}`, action.ID) }
-						hx-confirm={ "Are you sure you want to perform this action: " + action.Title + "?" }
-						@click="open = false"
-						class="block w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 hover:text-gray-900"
-						data-pw={ "detail-action-" + action.ID }>
-						{ action.Title }
-					</button>
+					@actionButton(resource, item, action, "detail-action-" + action.ID)
 				}
 			</div>
 		</div>

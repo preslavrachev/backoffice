@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,24 +16,26 @@ import (
 
 // Adapter implements the core.Adapter interface using pure sql.DB
 type Adapter struct {
-	db     *sql.DB
-	logger *SQLLogger
+	db      *sql.DB
+	logger  *SQLLogger
+	dialect Dialect
 }
 
 // New creates a new SQL adapter
-func New(db *sql.DB) *Adapter {
-	return &Adapter{
-		db:     db,
-		logger: NewSQLLogger(false), // Default to disabled
-	}
+func New(db *sql.DB, opts ...Option) *Adapter {
+	return NewWithDebug(db, false, opts...)
 }
 
 // NewWithDebug creates a new SQL adapter with debug logging enabled
-func NewWithDebug(db *sql.DB, debugEnabled bool) *Adapter {
-	return &Adapter{
+func NewWithDebug(db *sql.DB, debugEnabled bool, opts ...Option) *Adapter {
+	adapter := &Adapter{
 		db:     db,
 		logger: NewSQLLogger(debugEnabled),
 	}
+	for _, opt := range opts {
+		opt(adapter)
+	}
+	return adapter
 }
 
 // SetDebugEnabled enables or disables SQL debug logging
@@ -86,42 +89,43 @@ func (a *Adapter) getTableName(resource *core.Resource) string {
 }
 
 // scanRowIntoStruct scans a sql.Rows into a struct using reflection
-func (a *Adapter) scanRowIntoStruct(rows *sql.Rows, dest any) error {
+func (a *Adapter) scanRowIntoStruct(rows *sql.Rows, resource *core.Resource, dest any) error {
 	columns, err := rows.Columns()
 	if err != nil {
 		return err
 	}
 
 	destValue := reflect.ValueOf(dest).Elem()
-	destType := destValue.Type()
 
-	// Create slice to hold scan values
-	valuePtrs := make([]any, len(columns))
-
-	// Map column names to struct fields
-	fieldMap := make(map[string]reflect.Value)
-	for i := 0; i < destType.NumField(); i++ {
-		field := destType.Field(i)
-		fieldValue := destValue.Field(i)
-
-		// Get column name from db tag or convert field name to snake_case
-		columnName := field.Tag.Get("db")
-		if columnName == "" || columnName == "-" {
-			columnName = strcase.ToSnake(field.Name)
+	// Map column names to struct fields, the same way they are written
+	fieldMap := make(map[string]modelColumn)
+	for _, column := range modelColumns(resource) {
+		fieldMap[column.name] = column
+	}
+	// Also accept the snake_case name, where nothing else claims it
+	for _, column := range modelColumns(resource) {
+		snake := strcase.ToSnake(column.field.Name)
+		if _, taken := fieldMap[snake]; !taken && column.field.Tag.Get("db") == "" {
+			fieldMap[snake] = column
 		}
-
-		fieldMap[columnName] = fieldValue
 	}
 
 	// Set up scan destinations
-	for i, column := range columns {
-		if fieldValue, exists := fieldMap[column]; exists && fieldValue.CanSet() {
-			// Create a pointer to the field for scanning
-			valuePtrs[i] = fieldValue.Addr().Interface()
+	valuePtrs := make([]any, len(columns))
+	for i, name := range columns {
+		valuePtrs[i] = new(any) // Unknown columns are scanned and discarded
+		column, exists := fieldMap[name]
+		if !exists {
+			continue
+		}
+		field, err := destValue.FieldByIndexErr(column.field.Index)
+		if err != nil {
+			continue
+		}
+		if core.IsJSONType(column.field.Type) {
+			valuePtrs[i] = &jsonColumn{field}
 		} else {
-			// Unknown column, scan into a discard variable
-			var discard any
-			valuePtrs[i] = &discard
+			valuePtrs[i] = field.Addr().Interface()
 		}
 	}
 
@@ -137,22 +141,14 @@ func (a *Adapter) Find(ctx context.Context, resource *core.Resource, query *core
 	// Apply default sorting if none specified
 	query.ApplyDefaultSort(resource)
 
-	tableName := a.getTableName(resource)
+	tableName := a.dialect.quoteTable(a.getTableName(resource))
 
 	// Build SELECT clause
 	selectClause := fmt.Sprintf("SELECT * FROM %s", tableName)
 
-	// Build WHERE clause
-	var whereConditions []string
-	var args []any
-	argIndex := 1
-
-	for field, value := range query.Filters {
-		// Resolve field name to database column name
-		columnName := resource.GetColumnName(field)
-		whereConditions = append(whereConditions, fmt.Sprintf("%s = ?", columnName))
-		args = append(args, value)
-		argIndex++
+	where, args, err := a.whereClause(resource, query.Filters)
+	if err != nil {
+		return nil, err
 	}
 
 	// Build ORDER BY clause
@@ -174,14 +170,20 @@ func (a *Adapter) Find(ctx context.Context, resource *core.Resource, query *core
 				if direction == "DESC" {
 					fsDirection = "DESC"
 				}
-				columnName := resource.GetColumnName(fs.Field)
+				columnName, err := a.column(resource, fs.Field)
+				if err != nil {
+					return nil, fmt.Errorf("sorting records: %w", err)
+				}
 				orderClauses = append(orderClauses, fmt.Sprintf("%s %s", columnName, fsDirection))
 			}
 		} else {
 			// Check if this field should be sortable (handle derived fields without sort config)
 			if resource.IsFieldSortable(sort.Field) {
 				// Use default behavior: resolve field name to database column name
-				columnName := resource.GetColumnName(sort.Field)
+				columnName, err := a.column(resource, resource.SortKey(sort.Field))
+				if err != nil {
+					return nil, fmt.Errorf("sorting records: %w", err)
+				}
 				orderClauses = append(orderClauses, fmt.Sprintf("%s %s", columnName, direction))
 			}
 			// If field is not sortable (derived field without config), skip it
@@ -189,23 +191,17 @@ func (a *Adapter) Find(ctx context.Context, resource *core.Resource, query *core
 	}
 
 	// Construct full query
-	queryStr := selectClause
-	if len(whereConditions) > 0 {
-		queryStr += " WHERE " + strings.Join(whereConditions, " AND ")
-	}
+	queryStr := selectClause + where
 	if len(orderClauses) > 0 {
 		queryStr += " ORDER BY " + strings.Join(orderClauses, ", ")
 	}
 
 	// Count total records (before applying limit/offset)
-	countQuery := fmt.Sprintf("SELECT COUNT(*) FROM %s", tableName)
-	if len(whereConditions) > 0 {
-		countQuery += " WHERE " + strings.Join(whereConditions, " AND ")
-	}
+	countQuery := fmt.Sprintf("SELECT COUNT(*) FROM %s", tableName) + where
 
 	var totalCount int64
 	start := time.Now()
-	err := a.db.QueryRowContext(ctx, countQuery, args...).Scan(&totalCount)
+	err = a.db.QueryRowContext(ctx, countQuery, args...).Scan(&totalCount)
 	duration := time.Since(start)
 	if err != nil {
 		a.logger.LogError(countQuery, args, duration, err)
@@ -233,7 +229,7 @@ func (a *Adapter) Find(ctx context.Context, resource *core.Resource, query *core
 		// Create new instance of the model type
 		item := reflect.New(resource.ModelType.Elem()).Interface()
 
-		if err := a.scanRowIntoStruct(rows, item); err != nil {
+		if err := a.scanRowIntoStruct(rows, resource, item); err != nil {
 			return nil, fmt.Errorf("failed to scan row: %w", err)
 		}
 
@@ -268,23 +264,12 @@ func (a *Adapter) Find(ctx context.Context, resource *core.Resource, query *core
 
 // GetAll retrieves all records for a resource with optional filters (legacy method)
 func (a *Adapter) GetAll(ctx context.Context, resource *core.Resource, filters map[string]any) ([]any, error) {
-	tableName := a.getTableName(resource)
-
-	queryStr := fmt.Sprintf("SELECT * FROM %s", tableName)
-
-	var whereConditions []string
-	var args []any
-
-	for field, value := range filters {
-		// Resolve field name to database column name
-		columnName := resource.GetColumnName(field)
-		whereConditions = append(whereConditions, fmt.Sprintf("%s = ?", columnName))
-		args = append(args, value)
+	where, args, err := a.whereClause(resource, filters)
+	if err != nil {
+		return nil, err
 	}
 
-	if len(whereConditions) > 0 {
-		queryStr += " WHERE " + strings.Join(whereConditions, " AND ")
-	}
+	queryStr := fmt.Sprintf("SELECT * FROM %s", a.dialect.quoteTable(a.getTableName(resource))) + where
 
 	start := time.Now()
 	rows, err := a.loggedQueryContext(ctx, queryStr, args...)
@@ -297,7 +282,7 @@ func (a *Adapter) GetAll(ctx context.Context, resource *core.Resource, filters m
 	for rows.Next() {
 		item := reflect.New(resource.ModelType.Elem()).Interface()
 
-		if err := a.scanRowIntoStruct(rows, item); err != nil {
+		if err := a.scanRowIntoStruct(rows, resource, item); err != nil {
 			return nil, fmt.Errorf("failed to scan row: %w", err)
 		}
 
@@ -317,15 +302,12 @@ func (a *Adapter) GetAll(ctx context.Context, resource *core.Resource, filters m
 
 // GetByID retrieves a single record by its ID
 func (a *Adapter) GetByID(ctx context.Context, resource *core.Resource, id any) (any, error) {
-	tableName := a.getTableName(resource)
-	primaryKey := resource.PrimaryKey
-	if primaryKey == "" {
-		primaryKey = "id"
-	}
-
-	// Resolve primary key field to column name
-	primaryKeyColumn := resource.GetColumnName(primaryKey)
-	queryStr := fmt.Sprintf("SELECT * FROM %s WHERE %s = ?", tableName, primaryKeyColumn)
+	queryStr := fmt.Sprintf(
+		"SELECT * FROM %s WHERE %s = %s",
+		a.dialect.quoteTable(a.getTableName(resource)),
+		a.primaryKeyColumn(resource),
+		a.dialect.placeholder(1),
+	)
 
 	result := reflect.New(resource.ModelType.Elem()).Interface()
 
@@ -344,7 +326,7 @@ func (a *Adapter) GetByID(ctx context.Context, resource *core.Resource, id any) 
 	}
 	rowCount = 1
 
-	if err := a.scanRowIntoStruct(rows, result); err != nil {
+	if err := a.scanRowIntoStruct(rows, resource, result); err != nil {
 		return nil, fmt.Errorf("failed to scan row: %w", err)
 	}
 
@@ -359,42 +341,59 @@ func (a *Adapter) GetByID(ctx context.Context, resource *core.Resource, id any) 
 	return result, nil
 }
 
-// Create creates a new record
+// Create creates a new record. A primary key that is left empty is chosen by
+// the database, and written back to data where the database can report it.
 func (a *Adapter) Create(ctx context.Context, resource *core.Resource, data any) error {
-	tableName := a.getTableName(resource)
+	if err := resource.AssignID(data); err != nil {
+		return err
+	}
 
-	// Use reflection to build INSERT statement
 	dataVal := reflect.ValueOf(data).Elem()
-	dataType := reflect.TypeOf(data).Elem()
-
+	var databaseID reflect.Value
+	var databaseIDColumn string
 	var columns []string
 	var placeholders []string
 	var values []any
 
-	for i := 0; i < dataVal.NumField(); i++ {
-		field := dataVal.Field(i)
-		fieldType := dataType.Field(i)
-
-		// Skip ID field for auto-increment
-		if fieldType.Name == "ID" || fieldType.Name == resource.IDField {
+	for _, column := range modelColumns(resource) {
+		field, err := dataVal.FieldByIndexErr(column.field.Index)
+		if err != nil {
+			continue
+		}
+		if column.field.Name == resource.IDField && field.IsZero() {
+			databaseID, databaseIDColumn = field, a.dialect.quoteIdentifier(column.name)
+			continue
+		}
+		// An empty JSON value is left out, so that a column default applies
+		if core.IsJSONType(column.field.Type) && core.IsNilValue(field) {
 			continue
 		}
 
-		// Use resource's column name resolution
-		columnName := resource.GetColumnName(fieldType.Name)
-		columns = append(columns, columnName)
-		placeholders = append(placeholders, "?")
-		values = append(values, field.Interface())
+		value, err := columnValue(column.field.Type, field)
+		if err != nil {
+			return fmt.Errorf("encoding %s: %w", column.field.Name, err)
+		}
+		values = append(values, value)
+		columns = append(columns, a.dialect.quoteIdentifier(column.name))
+		placeholders = append(placeholders, a.dialect.placeholder(len(values)))
 	}
 
-	queryStr := fmt.Sprintf(
-		"INSERT INTO %s (%s) VALUES (%s)",
-		tableName,
-		strings.Join(columns, ", "),
-		strings.Join(placeholders, ", "),
-	)
+	row := "DEFAULT VALUES" // Every column is left to its default
+	if len(columns) > 0 {
+		row = fmt.Sprintf("(%s) VALUES (%s)", strings.Join(columns, ", "), strings.Join(placeholders, ", "))
+	}
+	queryStr := fmt.Sprintf("INSERT INTO %s %s", a.dialect.quoteTable(a.getTableName(resource)), row)
 
-	_, err := a.loggedExecContext(ctx, queryStr, values...)
+	var err error
+	switch {
+	case !databaseID.IsValid():
+		_, err = a.loggedExecContext(ctx, queryStr, values...)
+	// LastInsertId is only the key when the column is an auto-increment one
+	case a.dialect == Postgres || resource.DatabaseID:
+		err = a.insertReturning(ctx, queryStr+" RETURNING "+databaseIDColumn, values, databaseID)
+	default:
+		err = a.insertAutoIncrement(ctx, queryStr, values, databaseID)
+	}
 	if err != nil {
 		return fmt.Errorf("failed to create record: %w", err)
 	}
@@ -402,63 +401,133 @@ func (a *Adapter) Create(ctx context.Context, resource *core.Resource, data any)
 	return nil
 }
 
-// Update updates an existing record with partial updates
-func (a *Adapter) Update(ctx context.Context, resource *core.Resource, id any, data any) error {
-	tableName := a.getTableName(resource)
-	primaryKey := resource.PrimaryKey
-	if primaryKey == "" {
-		primaryKey = "id"
-	}
-	primaryKeyColumn := resource.GetColumnName(primaryKey)
-
-	// Check if record exists first
-	_, err := a.GetByID(ctx, resource, id)
+// insertReturning inserts and reads the chosen key into id. Nothing is kept
+// when the key cannot be read. MySQL has no RETURNING.
+func (a *Adapter) insertReturning(ctx context.Context, query string, values []any, id reflect.Value) error {
+	tx, err := a.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
+	defer tx.Rollback()
 
-	// Build update statement from data
+	start := time.Now()
+	if err := tx.QueryRowContext(ctx, query, values...).Scan(id.Addr().Interface()); err != nil {
+		a.logger.LogError(query, values, time.Since(start), err)
+		return err
+	}
+	a.logger.LogQuery(query, values, time.Since(start), 1)
+
+	if err := tx.Commit(); err != nil {
+		id.SetZero()
+		return err
+	}
+	return nil
+}
+
+// insertAutoIncrement inserts and reads an integer key into id. Nothing is kept
+// when the key does not fit. Other keys cannot be read back and stay empty.
+func (a *Adapter) insertAutoIncrement(ctx context.Context, query string, values []any, id reflect.Value) error {
+	if !id.CanInt() && !id.CanUint() {
+		_, err := a.loggedExecContext(ctx, query, values...)
+		return err
+	}
+
+	tx, err := a.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	start := time.Now()
+	result, err := tx.ExecContext(ctx, query, values...)
+	if err != nil {
+		a.logger.LogError(query, values, time.Since(start), err)
+		return err
+	}
+	a.logger.LogExec(query, values, time.Since(start), result)
+
+	lastID, err := result.LastInsertId()
+	if err != nil {
+		return err
+	}
+	if err := core.SetID(id, lastID); err != nil {
+		return fmt.Errorf("reading the new key: %w", err)
+	}
+
+	if err := tx.Commit(); err != nil {
+		id.SetZero()
+		return err
+	}
+	return nil
+}
+
+// Update updates an existing record with partial updates
+func (a *Adapter) Update(ctx context.Context, resource *core.Resource, id any, data any) error {
 	dataVal := reflect.ValueOf(data).Elem()
-	dataType := reflect.TypeOf(data).Elem()
 
-	var setClauses []string
-	var values []any
-
-	for i := 0; i < dataVal.NumField(); i++ {
-		field := dataVal.Field(i)
-		fieldType := dataType.Field(i)
-
-		// Skip ID/primary key fields
-		if fieldType.Name == resource.IDField || fieldType.Name == "ID" {
-			continue
-		}
-
-		// Only include non-zero values (fields that were actually set)
-		if !field.IsZero() {
-			// Use resource's column name resolution
-			columnName := resource.GetColumnName(fieldType.Name)
-			setClauses = append(setClauses, fmt.Sprintf("%s = ?", columnName))
-			values = append(values, field.Interface())
+	// Only include non-zero values (fields that were actually set)
+	var columns []modelColumn
+	for _, column := range modelColumns(resource) {
+		field, err := dataVal.FieldByIndexErr(column.field.Index)
+		if err == nil && column.field.Name != resource.IDField && !field.IsZero() {
+			columns = append(columns, column)
 		}
 	}
 
-	if len(setClauses) == 0 {
-		// No fields to update
+	return a.update(ctx, resource, id, dataVal, columns)
+}
+
+// UpdateFields writes exactly the named struct fields, zero values included.
+func (a *Adapter) UpdateFields(ctx context.Context, resource *core.Resource, id any, data any, fields []string) error {
+	var columns []modelColumn
+	for _, column := range modelColumns(resource) {
+		if column.field.Name != resource.IDField && slices.Contains(fields, column.field.Name) {
+			columns = append(columns, column)
+		}
+	}
+	if len(columns) != len(fields) {
+		return fmt.Errorf("%w among %q", ErrUnknownField, fields)
+	}
+
+	return a.update(ctx, resource, id, reflect.ValueOf(data).Elem(), columns)
+}
+
+func (a *Adapter) update(ctx context.Context, resource *core.Resource, id any, data reflect.Value, columns []modelColumn) error {
+	// Check if record exists first
+	if _, err := a.GetByID(ctx, resource, id); err != nil {
+		return err
+	}
+	if len(columns) == 0 {
 		return nil
+	}
+
+	var setClauses []string
+	var values []any
+	for _, column := range columns {
+		field, err := data.FieldByIndexErr(column.field.Index)
+		if err != nil {
+			return err
+		}
+		value, err := columnValue(column.field.Type, field)
+		if err != nil {
+			return fmt.Errorf("encoding %s: %w", column.field.Name, err)
+		}
+		values = append(values, value)
+		setClauses = append(setClauses, fmt.Sprintf("%s = %s", a.dialect.quoteIdentifier(column.name), a.dialect.placeholder(len(values))))
 	}
 
 	// Add ID to values for WHERE clause
 	values = append(values, id)
 
 	queryStr := fmt.Sprintf(
-		"UPDATE %s SET %s WHERE %s = ?",
-		tableName,
+		"UPDATE %s SET %s WHERE %s = %s",
+		a.dialect.quoteTable(a.getTableName(resource)),
 		strings.Join(setClauses, ", "),
-		primaryKeyColumn,
+		a.primaryKeyColumn(resource),
+		a.dialect.placeholder(len(values)),
 	)
 
-	_, err = a.loggedExecContext(ctx, queryStr, values...)
-	if err != nil {
+	if _, err := a.loggedExecContext(ctx, queryStr, values...); err != nil {
 		return fmt.Errorf("failed to update record: %w", err)
 	}
 
@@ -467,12 +536,7 @@ func (a *Adapter) Update(ctx context.Context, resource *core.Resource, id any, d
 
 // Delete deletes a record by ID
 func (a *Adapter) Delete(ctx context.Context, resource *core.Resource, id any) error {
-	tableName := a.getTableName(resource)
-	primaryKey := resource.PrimaryKey
-	if primaryKey == "" {
-		primaryKey = "id"
-	}
-	primaryKeyColumn := resource.GetColumnName(primaryKey)
+	tableName := a.dialect.quoteTable(a.getTableName(resource))
 
 	// Check if record exists first
 	_, err := a.GetByID(ctx, resource, id)
@@ -480,7 +544,7 @@ func (a *Adapter) Delete(ctx context.Context, resource *core.Resource, id any) e
 		return err
 	}
 
-	queryStr := fmt.Sprintf("DELETE FROM %s WHERE %s = ?", tableName, primaryKeyColumn)
+	queryStr := fmt.Sprintf("DELETE FROM %s WHERE %s = %s", tableName, a.primaryKeyColumn(resource), a.dialect.placeholder(1))
 
 	_, err = a.loggedExecContext(ctx, queryStr, id)
 	if err != nil {
@@ -520,27 +584,16 @@ func (a *Adapter) ValidateData(resource *core.Resource, data any) error {
 
 // Count returns the total number of records
 func (a *Adapter) Count(ctx context.Context, resource *core.Resource, filters map[string]any) (int64, error) {
-	tableName := a.getTableName(resource)
-
-	queryStr := fmt.Sprintf("SELECT COUNT(*) FROM %s", tableName)
-
-	var whereConditions []string
-	var args []any
-
-	for field, value := range filters {
-		// Resolve field name to database column name
-		columnName := resource.GetColumnName(field)
-		whereConditions = append(whereConditions, fmt.Sprintf("%s = ?", columnName))
-		args = append(args, value)
+	where, args, err := a.whereClause(resource, filters)
+	if err != nil {
+		return 0, err
 	}
 
-	if len(whereConditions) > 0 {
-		queryStr += " WHERE " + strings.Join(whereConditions, " AND ")
-	}
+	queryStr := fmt.Sprintf("SELECT COUNT(*) FROM %s", a.dialect.quoteTable(a.getTableName(resource))) + where
 
 	var count int64
 	start := time.Now()
-	err := a.db.QueryRowContext(ctx, queryStr, args...).Scan(&count)
+	err = a.db.QueryRowContext(ctx, queryStr, args...).Scan(&count)
 	duration := time.Since(start)
 	if err != nil {
 		a.logger.LogError(queryStr, args, duration, err)
@@ -553,7 +606,7 @@ func (a *Adapter) Count(ctx context.Context, resource *core.Resource, filters ma
 
 // Search performs a basic text search across searchable fields
 func (a *Adapter) Search(ctx context.Context, resource *core.Resource, searchQuery string) ([]any, error) {
-	tableName := a.getTableName(resource)
+	tableName := a.dialect.quoteTable(a.getTableName(resource))
 
 	// Build search query for searchable fields
 	var conditions []string
@@ -563,8 +616,8 @@ func (a *Adapter) Search(ctx context.Context, resource *core.Resource, searchQue
 		if field.Searchable && field.Type == "string" {
 			// Use resource's column name resolution
 			columnName := resource.GetColumnName(field.Name)
-			conditions = append(conditions, fmt.Sprintf("%s LIKE ?", columnName))
 			args = append(args, "%"+searchQuery+"%")
+			conditions = append(conditions, a.dialect.containsIgnoringCase(a.dialect.quoteIdentifier(columnName), a.dialect.placeholder(len(args))))
 		}
 	}
 
@@ -588,7 +641,7 @@ func (a *Adapter) Search(ctx context.Context, resource *core.Resource, searchQue
 	for rows.Next() {
 		item := reflect.New(resource.ModelType.Elem()).Interface()
 
-		if err := a.scanRowIntoStruct(rows, item); err != nil {
+		if err := a.scanRowIntoStruct(rows, resource, item); err != nil {
 			return nil, fmt.Errorf("failed to scan row: %w", err)
 		}
 

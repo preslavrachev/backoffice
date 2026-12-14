@@ -36,7 +36,6 @@ func LoadConfig() *Config {
 		DebugEnabled: debugEnabled,
 	}
 
-	fmt.Printf("🔐 DEBUG: Loaded auth config - User: '%s', Pass: '%s'\n", authConfig.BasicAuthUser, authConfig.BasicAuthPass)
 	if debugEnabled {
 		fmt.Printf("🐛 DEBUG: SQL debug logging enabled\n")
 	}
@@ -52,10 +51,10 @@ func LoadAuthConfig() *AuthConfig {
 // getEnvWithDefault gets an environment variable with a default fallback
 func getEnvWithDefault(key, defaultValue string) string {
 	if value := strings.TrimSpace(os.Getenv(key)); value != "" {
-		fmt.Printf("🔐 DEBUG: Using environment variable %s='%s'\n", key, value)
+		fmt.Printf("🔐 DEBUG: Using environment variable %s\n", key)
 		return value
 	}
-	fmt.Printf("🔐 DEBUG: Using default value for %s='%s'\n", key, defaultValue)
+	fmt.Printf("🔐 DEBUG: Using default value for %s\n", key)
 	return defaultValue
 }
 

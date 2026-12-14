@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/preslavrachev/backoffice/middleware/auth"
@@ -18,6 +19,32 @@ type BackOffice struct {
 	resources     map[string]*Resource
 	resourceOrder []string // Track registration order for consistent display
 	config        *Config
+	pages         []Page
+}
+
+// Page is a page of the host app's own, served inside the panel.
+type Page struct {
+	ID      string // the last part of its address
+	Title   string
+	Handler http.Handler
+}
+
+// WithPage serves handler at {base path}/pages/{id}, behind the panel's auth
+// and CSRF checks, and links it in the navigation. ui.RenderPage renders it
+// inside the layout. Registering an ID again replaces the page.
+func (bo *BackOffice) WithPage(id, title string, handler http.Handler) *BackOffice {
+	page := Page{ID: id, Title: title, Handler: handler}
+	if index := slices.IndexFunc(bo.pages, func(existing Page) bool { return existing.ID == id }); index >= 0 {
+		bo.pages[index] = page
+	} else {
+		bo.pages = append(bo.pages, page)
+	}
+	return bo
+}
+
+// GetPages returns the custom pages in the order they were registered.
+func (bo *BackOffice) GetPages() []Page {
+	return bo.pages
 }
 
 // Config holds configuration for the BackOffice instance
@@ -207,6 +234,25 @@ func (rb *ResourceBuilder) ReadOnly(readOnly bool) *ResourceBuilder {
 	return rb
 }
 
+// DisableCreate stops records from being added in the panel.
+func (rb *ResourceBuilder) DisableCreate() *ResourceBuilder {
+	rb.resource.NoCreate = true
+	return rb
+}
+
+// DisableDelete stops records from being removed in the panel.
+func (rb *ResourceBuilder) DisableDelete() *ResourceBuilder {
+	rb.resource.NoDelete = true
+	return rb
+}
+
+// WithBeforeSave runs hook before the panel creates or updates a record, for
+// timestamps and defaults that the database does not fill in.
+func (rb *ResourceBuilder) WithBeforeSave(hook BeforeSaveFunc) *ResourceBuilder {
+	rb.resource.BeforeSave = hook
+	return rb
+}
+
 // WithDefaultSort sets the default sorting for the resource
 func (rb *ResourceBuilder) WithDefaultSort(field string, direction SortDirection) *ResourceBuilder {
 	rb.resource.DefaultSort = SortField{
@@ -225,6 +271,35 @@ func (rb *ResourceBuilder) WithAction(id, title string, handler func(ctx context
 		Handler: handler,
 	}
 	rb.resource.Actions = append(rb.resource.Actions, action)
+	return rb
+}
+
+// WithInputAction registers an action that asks for input before it runs:
+// WithInputAction("send", "Send to", core.Input(sendTo))
+func (rb *ResourceBuilder) WithInputAction(id, title string, input ActionInput) *ResourceBuilder {
+	rb.resource.Actions = append(rb.resource.Actions, CustomAction{
+		ID:    id,
+		Title: title,
+		Input: &input,
+		// Code that calls Handler directly gets an error instead of a panic
+		Handler: func(context.Context, any) error {
+			return fmt.Errorf("action %s: %w", id, ErrInputRequired)
+		},
+	})
+	return rb
+}
+
+// WithIDGenerator has new records get their primary key from the generator.
+// uuid.UUID keys are generated without one.
+func (rb *ResourceBuilder) WithIDGenerator(generate IDGenerator) *ResourceBuilder {
+	rb.resource.IDGenerator = generate
+	return rb
+}
+
+// WithDatabaseID leaves the primary key to a database default, so the create
+// form does not ask for a string ID.
+func (rb *ResourceBuilder) WithDatabaseID() *ResourceBuilder {
+	rb.resource.DatabaseID = true
 	return rb
 }
 
@@ -251,6 +326,30 @@ func (rb *ResourceBuilder) WithManyToOneField(fieldName string, relatedModel str
 	return rb
 }
 
+// WithManyToManyField lists, attaches and detaches related records on the
+// detail page. The relation needs Through to name its join table.
+func (rb *ResourceBuilder) WithManyToManyField(name string, relatedModel string, options func(*RelationshipBuilder)) *ResourceBuilder {
+	relationshipBuilder := &RelationshipBuilder{
+		info: &RelationshipInfo{
+			Type:         RelationshipManyToMany,
+			RelatedModel: relatedModel,
+			DisplayField: "Name",
+		},
+	}
+
+	if options != nil {
+		options(relationshipBuilder)
+	}
+
+	rb.resource.ManyToMany = append(rb.resource.ManyToMany, ManyToMany{
+		Name:             name,
+		DisplayName:      generateDisplayName(name),
+		RelationshipInfo: *relationshipBuilder.info,
+	})
+
+	return rb
+}
+
 // RelationshipBuilder provides fluent API for configuring relationships
 type RelationshipBuilder struct {
 	info *RelationshipInfo
@@ -265,6 +364,13 @@ func (rb *RelationshipBuilder) DisplayField(fieldName string) *RelationshipBuild
 // ForeignKey sets the foreign key field name
 func (rb *RelationshipBuilder) ForeignKey(fkName string) *RelationshipBuilder {
 	rb.info.ForeignKey = fkName
+	return rb
+}
+
+// Through names the join table of a many-to-many relation: the column holding
+// this resource's key, then the column holding the related one.
+func (rb *RelationshipBuilder) Through(table, ownerColumn, relatedColumn string) *RelationshipBuilder {
+	rb.info.Through = Join{Table: table, OwnerColumn: ownerColumn, RelatedColumn: relatedColumn}
 	return rb
 }
 

@@ -13,7 +13,7 @@ templ CardBasedRelationshipPanel(item interface{}, field core.FieldInfo, resourc
 				<div class="flex items-center justify-between">
 					<h3 class="text-lg font-medium text-gray-900">{ field.DisplayName } Information</h3>
 					<button 
-						hx-get={ "/admin/" + resourceName + "/" + getRelationshipFieldValue(item, "ID") + "/change-" + field.Relationship.RelatedModel }
+						hx-get={ adminPath(ctx) + "/" + resourceName + "/" + getRelationshipFieldValue(item, "ID") + "/change-" + field.Relationship.RelatedModel }
 						hx-target="#relationship-editor"
 						hx-swap="innerHTML"
 						class="text-sm text-blue-600 hover:text-blue-500 font-medium">
@@ -89,20 +89,20 @@ templ CardBasedRelationshipPanel(item interface{}, field core.FieldInfo, resourc
 				<div class="flex space-x-3">
 					if relatedObj := core.GetFieldValue(item, field.Name); relatedObj != nil {
 						<button 
-							hx-get={ "/admin/" + field.Relationship.RelatedModel + "/" + getRelationshipFieldValue(item, field.Relationship.ForeignKey) }
+							hx-get={ adminPath(ctx) + "/" + field.Relationship.RelatedModel + "/" + getRelationshipFieldValue(item, field.Relationship.ForeignKey) }
 							hx-target="#main-content"
 							class="text-sm text-blue-600 hover:text-blue-500 font-medium">
 							View { field.DisplayName } Details
 						</button>
 						<button 
-							hx-get={ "/admin/" + resourceName + "?" + field.Relationship.ForeignKey + "=" + getRelationshipFieldValue(item, field.Relationship.ForeignKey) }
+							hx-get={ adminPath(ctx) + "/" + resourceName + "?" + field.Relationship.ForeignKey + "=" + getRelationshipFieldValue(item, field.Relationship.ForeignKey) }
 							hx-target="#main-content"
 							class="text-sm text-gray-600 hover:text-gray-500">
 							View All { field.DisplayName } Members
 						</button>
 					} else {
 						<button 
-							hx-get={ "/admin/" + resourceName + "/" + getRelationshipFieldValue(item, "ID") + "/assign-" + field.Relationship.RelatedModel }
+							hx-get={ adminPath(ctx) + "/" + resourceName + "/" + getRelationshipFieldValue(item, "ID") + "/assign-" + field.Relationship.RelatedModel }
 							hx-target="#relationship-editor"
 							hx-swap="innerHTML"
 							class="text-sm text-blue-600 hover:text-blue-500 font-medium">
@@ -138,7 +138,7 @@ templ InlineRelationshipEditor(item interface{}, field core.FieldInfo, resourceN
 						</div>
 						
 						<button 
-							hx-get={ "/admin/" + resourceName + "/" + getRelationshipFieldValue(item, "ID") + "/" + field.Name + "-editor" }
+							hx-get={ adminPath(ctx) + "/" + resourceName + "/" + getRelationshipFieldValue(item, "ID") + "/" + field.Name + "-editor" }
 							hx-target={ "#" + field.Name + "-assignment" }
 							hx-swap="innerHTML"
 							class="px-3 py-1 text-sm font-medium text-blue-600 hover:text-blue-500 border border-blue-200 rounded hover:bg-blue-50">
@@ -172,7 +172,7 @@ templ InlineRelationshipEditor(item interface{}, field core.FieldInfo, resourceN
 						<h4 class="mt-2 text-sm font-medium text-gray-900">No { field.DisplayName }</h4>
 						<p class="mt-1 text-sm text-gray-500">Assign this item to a { field.Relationship.RelatedModel }.</p>
 						<button 
-							hx-get={ "/admin/" + resourceName + "/" + getRelationshipFieldValue(item, "ID") + "/" + field.Name + "-editor" }
+							hx-get={ adminPath(ctx) + "/" + resourceName + "/" + getRelationshipFieldValue(item, "ID") + "/" + field.Name + "-editor" }
 							hx-target={ "#" + field.Name + "-assignment" }
 							hx-swap="innerHTML"
 							class="mt-4 px-4 py-2 text-sm font-medium text-blue-600 bg-blue-50 border border-blue-200 rounded hover:bg-blue-100">
@@ -225,13 +225,13 @@ templ SidebarRelationshipSummary(item interface{}, field core.FieldInfo, resourc
 					<!-- Action buttons -->
 					<div class="mt-5 space-y-2">
 						<button 
-							hx-get={ "/admin/" + resourceName + "/" + getRelationshipFieldValue(item, "ID") + "/change-" + field.Relationship.RelatedModel }
+							hx-get={ adminPath(ctx) + "/" + resourceName + "/" + getRelationshipFieldValue(item, "ID") + "/change-" + field.Relationship.RelatedModel }
 							hx-target="#modal-container"
 							class="w-full flex justify-center py-2 px-3 border border-gray-300 rounded-md shadow-sm text-sm font-medium text-gray-700 bg-white hover:bg-gray-50">
 							Change { field.DisplayName }
 						</button>
 						<button 
-							hx-get={ "/admin/" + field.Relationship.RelatedModel + "/" + getRelationshipFieldValue(item, field.Relationship.ForeignKey) }
+							hx-get={ adminPath(ctx) + "/" + field.Relationship.RelatedModel + "/" + getRelationshipFieldValue(item, field.Relationship.ForeignKey) }
 							hx-target="#main-content"
 							class="w-full flex justify-center py-2 px-3 text-sm font-medium text-blue-600 hover:text-blue-500">
 							View { field.DisplayName }
@@ -247,7 +247,7 @@ templ SidebarRelationshipSummary(item interface{}, field core.FieldInfo, resourc
 						</div>
 						<h4 class="mt-2 text-xs font-medium text-gray-900">No { field.DisplayName }</h4>
 						<button 
-							hx-get={ "/admin/" + resourceName + "/" + getRelationshipFieldValue(item, "ID") + "/assign-" + field.Relationship.RelatedModel }
+							hx-get={ adminPath(ctx) + "/" + resourceName + "/" + getRelationshipFieldValue(item, "ID") + "/assign-" + field.Relationship.RelatedModel }
 							hx-target="#modal-container"
 							class="mt-3 w-full flex justify-center py-2 px-3 border border-gray-300 rounded-md shadow-sm text-xs font-medium text-gray-700 bg-white hover:bg-gray-50">
 							Assign { field.DisplayName }

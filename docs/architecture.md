@@ -95,11 +95,14 @@ type Result struct {
 
 The pure `sql.DB` adapter is fully implemented and supports:
 - **Standard Library Based**: Uses Go standard library `database/sql` without ORM dependencies
-- **Universal Compatibility**: Works with SQLite, PostgreSQL, MySQL, and other SQL databases
+- **Universal Compatibility**: SQLite and MySQL by default; PostgreSQL via `WithDialect(Postgres)` ($n placeholders, quoted identifiers, ILIKE search)
 - **Reflection-Based Scanning**: Type-safe struct mapping without external dependencies
 - **Manual Schema Management**: Explicit DDL for production reliability
 - **Full CRUD Operations**: Create, read, update, delete with pagination and sorting
-- **Relationship Support**: Many-to-one relationships with automatic foreign key detection
+- **Relationship Support**: Many-to-one with automatic foreign key detection; many-to-many through a join table
 - **Performance Optimized**: Efficient queries with proper indexing and prepared statements
 
-Custom adapters can be implemented by satisfying the `core.Adapter` interface.
+Custom adapters can be implemented by satisfying the `core.Adapter` interface. Two optional interfaces add features when an adapter implements them:
+
+- `core.FieldUpdater` (`UpdateFields`): saves exactly the submitted fields, so a bool can become false and a value can be cleared. Without it, edits fall back to `Update`, which skips zero values.
+- `core.ManyToManyAdapter` (`Related`, `Attachable`, `Attach`, `Detach`): enables many-to-many panels.

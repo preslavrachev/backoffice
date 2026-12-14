@@ -15,8 +15,13 @@ type AdminURLBuilder struct {
 
 // NewAdminURL creates a new URL builder for the given resource
 func NewAdminURL(resourceName string) *AdminURLBuilder {
+	return newAdminURL(defaultBasePath, resourceName)
+}
+
+// newAdminURL is NewAdminURL for a panel mounted at basePath.
+func newAdminURL(basePath, resourceName string) *AdminURLBuilder {
 	return &AdminURLBuilder{
-		basePath: "/admin/" + url.PathEscape(resourceName),
+		basePath: basePath + "/" + url.PathEscape(resourceName),
 		params:   make(url.Values),
 	}
 }

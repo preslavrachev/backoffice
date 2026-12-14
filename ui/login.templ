@@ -1,0 +1,40 @@
+package ui
+
+templ LoginPage(title, errorMessage, returnURL string) {
+	<!DOCTYPE html>
+	<html>
+		<head>
+			<title>Login - { title }</title>
+			<style>
+				body { font-family: sans-serif; margin: 40px; }
+				.login-form { max-width: 400px; margin: 0 auto; }
+				.form-group { margin-bottom: 15px; }
+				label { display: block; margin-bottom: 5px; }
+				input[type=text], input[type=password] { width: 100%; padding: 8px; border: 1px solid #ccc; }
+				button { background: #007bff; color: white; padding: 10px 20px; border: none; cursor: pointer; }
+				.error { color: red; margin-bottom: 15px; }
+			</style>
+		</head>
+		<body>
+			<div class="login-form">
+				<h1>Login to { title }</h1>
+				if errorMessage != "" {
+					<div class="error">{ errorMessage }</div>
+				}
+				<form method="post">
+					@CSRFField()
+					<input type="hidden" name="return" value={ returnURL }/>
+					<div class="form-group">
+						<label>Username:</label>
+						<input type="text" name="username" required/>
+					</div>
+					<div class="form-group">
+						<label>Password:</label>
+						<input type="password" name="password" required/>
+					</div>
+					<button type="submit">Login</button>
+				</form>
+			</div>
+		</body>
+	</html>
+}

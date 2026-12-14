@@ -1,0 +1,6 @@
+package ui
+
+// CSRFField is the hidden input that every form posting to Handler must contain.
+templ CSRFField() {
+	<input type="hidden" name={ CSRFFieldName } value={ CSRFToken(ctx) }/>
+}

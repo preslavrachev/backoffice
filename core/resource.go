@@ -1,6 +1,8 @@
 package core
 
 import (
+	"cmp"
+	"context"
 	"fmt"
 	"reflect"
 	"regexp"
@@ -10,6 +12,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/iancoleman/strcase"
 )
+
+const defaultJSONPreviewLength = 60
 
 // Resource represents a registered resource with its metadata
 type Resource struct {
@@ -29,6 +33,12 @@ type Resource struct {
 	FieldOrder   []string                `json:"-"`            // Track order of field registration
 	DefaultSort  SortField               `json:"default_sort"` // Default sorting configuration
 	Actions      []CustomAction          `json:"-"`            // Custom actions for this resource
+	IDGenerator  IDGenerator             `json:"-"`            // Chooses the primary key of new records
+	DatabaseID   bool                    `json:"database_id"`  // The database chooses the primary key
+	NoCreate     bool                    `json:"no_create"`    // Records cannot be added in the panel
+	NoDelete     bool                    `json:"no_delete"`    // Records cannot be removed in the panel
+	BeforeSave   BeforeSaveFunc          `json:"-"`            // Runs before the panel saves a record
+	ManyToMany   []ManyToMany            `json:"many_to_many"` // Relations kept in join tables
 }
 
 // ResourceMeta contains basic metadata for templates
@@ -144,6 +154,7 @@ func (r *Resource) DiscoverFields() error {
 		}
 
 		var fieldInfo FieldInfo
+		var fieldType reflect.Type
 
 		if config.IsComputed {
 			// Computed field
@@ -175,6 +186,10 @@ func (r *Resource) DiscoverFields() error {
 				return fmt.Errorf("configured field %s not found in struct %s", fieldName, t.Name())
 			}
 
+			if structField.Tag.Get("db") != "-" {
+				fieldType = structField.Type
+			}
+
 			// Create field info from struct field
 			fieldInfo = FieldInfo{
 				Name:        structField.Name,
@@ -198,6 +213,10 @@ func (r *Resource) DiscoverFields() error {
 
 		// Apply user configurations
 		config.Apply(&fieldInfo)
+		fieldInfo.IsJSON = fieldType != nil && fieldInfo.Relationship == nil && IsJSONType(fieldType)
+		if fieldInfo.IsJSON {
+			fieldInfo.MaxPreviewLength = cmp.Or(fieldInfo.MaxPreviewLength, defaultJSONPreviewLength)
+		}
 		r.Fields = append(r.Fields, fieldInfo)
 	}
 
@@ -392,6 +411,10 @@ func FormatFieldValueForDisplay(item any, field *FieldInfo) string {
 		return ""
 	}
 
+	if field.IsJSON {
+		return jsonPreview(value, field.MaxPreviewLength)
+	}
+
 	// Handle slice/array fields - show count instead of raw slice
 	reflectVal := reflect.ValueOf(value)
 	if reflectVal.Kind() == reflect.Slice || reflectVal.Kind() == reflect.Array {
@@ -441,6 +464,10 @@ func FormatFieldValueForDisplayWithResource(item any, field *FieldInfo, resource
 			return str
 		}
 		return fmt.Sprintf("%v", value)
+	}
+
+	if field.IsJSON {
+		return jsonPreview(value, field.MaxPreviewLength)
 	}
 
 	// Handle slice/array fields - show count instead of raw slice
@@ -512,11 +539,76 @@ func (r *Resource) IsFieldSortable(fieldName string) bool {
 				return false
 			}
 			// Regular fields are sortable by default
-			return true
+			return field.IsComputed || r.hasSortableColumn(fieldName)
 		}
 	}
 	// Field not found, assume sortable (default behavior)
 	return true
+}
+
+// SortKey names the struct field to order by when the given one is requested.
+// A relationship has no column of its own, so its foreign key stands in.
+func (r *Resource) SortKey(fieldName string) string {
+	for _, field := range r.Fields {
+		if field.Name != fieldName || field.Relationship == nil || field.Relationship.Type != RelationshipManyToOne {
+			continue
+		}
+		if structField, ok := r.structField(fieldName); ok && structField.Tag.Get("db") == "-" {
+			foreignKey := cmp.Or(field.Relationship.ForeignKey, fieldName+"ID")
+			if _, ok := r.structField(foreignKey); ok {
+				return foreignKey
+			}
+		}
+	}
+	return fieldName
+}
+
+// hasSortableColumn reports false for fields the database cannot order by.
+func (r *Resource) hasSortableColumn(fieldName string) bool {
+	field, ok := r.structField(r.SortKey(fieldName))
+	return !ok || (field.Tag.Get("db") != "-" && !IsJSONType(field.Type))
+}
+
+func (r *Resource) structField(name string) (reflect.StructField, bool) {
+	if r.ModelType == nil {
+		return reflect.StructField{}, false
+	}
+	t := r.ModelType
+	if t.Kind() == reflect.Ptr {
+		t = t.Elem()
+	}
+	return t.FieldByName(name)
+}
+
+// BeforeSaveFunc may change a record, given as a pointer to its struct, before
+// it is saved. An error stops the save and is shown in the form.
+type BeforeSaveFunc func(ctx context.Context, record any, isNew bool) error
+
+// CanCreate reports whether records can be added in the panel.
+func (r *Resource) CanCreate() bool {
+	return !r.ReadOnly && !r.NoCreate
+}
+
+// CanUpdate reports whether records can be changed in the panel.
+func (r *Resource) CanUpdate() bool {
+	return !r.ReadOnly
+}
+
+// CanDelete reports whether records can be removed in the panel.
+func (r *Resource) CanDelete() bool {
+	return !r.ReadOnly && !r.NoDelete
+}
+
+// StoredFields lists the struct fields kept in the database: the exported ones
+// that are not tagged db:"-".
+func (r *Resource) StoredFields() []reflect.StructField {
+	var fields []reflect.StructField
+	for _, field := range reflect.VisibleFields(r.ModelType.Elem()) {
+		if !field.Anonymous && field.IsExported() && field.Tag.Get("db") != "-" {
+			fields = append(fields, field)
+		}
+	}
+	return fields
 }
 
 // GetColumnName resolves the database column name for a field following priority order:
@@ -560,7 +652,9 @@ func (r *Resource) parseStructTags(fieldName string) string {
 
 	// Priority 1: db tag
 	if dbTag := field.Tag.Get("db"); dbTag != "" && dbTag != "-" {
-		return dbTag
+		// The name may be followed by options, as in db:"code,primary"
+		column, _, _ := strings.Cut(dbTag, ",")
+		return column
 	}
 
 	// Priority 2: gorm tag (format: gorm:"column:name")
@@ -610,7 +704,7 @@ func (r *Resource) ParseID(idStr string) (any, error) {
 	case reflect.String:
 		// String IDs (UUIDs, custom strings, etc.)
 		// No validation - accept any string. Adapter will validate if needed.
-		return idStr, nil
+		return reflect.ValueOf(idStr).Convert(idType).Interface(), nil
 
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 		// Signed integer IDs
@@ -646,7 +740,7 @@ func (r *Resource) ParseID(idStr string) (any, error) {
 			if err != nil {
 				return nil, fmt.Errorf("invalid UUID format for %s: %w", r.Name, err)
 			}
-			return parsedUUID, nil
+			return reflect.ValueOf(parsedUUID).Convert(idType).Interface(), nil
 		}
 
 		// For custom types built on strings (type UserID string), check the underlying kind

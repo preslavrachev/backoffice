@@ -33,7 +33,7 @@ templ LayoutWithAuth(title string, content templ.Component, user *auth.AuthUser)
 			}
 		</style>
 	</head>
-	<body class="bg-gray-100">
+	<body class="bg-gray-100" hx-headers={ csrfHeaders(ctx) }>
 		<div class="min-h-screen">
 			<!-- Header -->
 			<header class="bg-white shadow">
@@ -41,7 +41,7 @@ templ LayoutWithAuth(title string, content templ.Component, user *auth.AuthUser)
 					<div class="flex justify-between items-center py-6">
 						<div>
 							<h1 class="text-3xl font-bold text-gray-900">
-								<a href="/admin" class="hover:text-gray-700" data-pw="admin-home-link">BackOffice Admin</a>
+								<a href={ templ.URL(homePath(ctx)) } class="hover:text-gray-700" data-pw="admin-home-link">BackOffice Admin</a>
 							</h1>
 							<p class="text-sm text-gray-500">Admin Panel</p>
 						</div>
@@ -50,9 +50,12 @@ templ LayoutWithAuth(title string, content templ.Component, user *auth.AuthUser)
 								<div class="text-sm text-gray-700">
 									<span>Welcome, { user.Username }</span>
 								</div>
-								<a href="/admin/logout" class="text-sm text-red-600 hover:text-red-800 underline" data-pw="logout-link">
-									Logout
-								</a>
+								<form method="POST" action={ templ.URL(logoutPath(ctx)) }>
+									@CSRFField()
+									<button type="submit" class="text-sm text-red-600 hover:text-red-800 underline" data-pw="logout-link">
+										Logout
+									</button>
+								</form>
 							} else {
 								<div class="text-sm text-gray-500">
 									<span>Go Admin Panel</span>
@@ -62,6 +65,16 @@ templ LayoutWithAuth(title string, content templ.Component, user *auth.AuthUser)
 					</div>
 				</div>
 			</header>
+			
+			if links := currentMount(ctx).nav; len(links) > 0 {
+				<nav class="bg-white border-t border-gray-200" data-pw="admin-nav">
+					<div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-wrap gap-x-6 py-3">
+						for _, link := range links {
+							<a href={ templ.URL(link.Path) } class="text-sm font-medium text-gray-700 hover:text-gray-900 capitalize">{ link.Title }</a>
+						}
+					</div>
+				</nav>
+			}
 			
 			<!-- Main Content -->
 			<main class="max-w-7xl mx-auto py-6 sm:px-6 lg:px-8">
@@ -86,7 +99,8 @@ templ LayoutWithAuth(title string, content templ.Component, user *auth.AuthUser)
 					'<svg class="w-5 h-5 mr-2" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clip-rule="evenodd"></path></svg>';
 				
 				toast.className = bgColor + ' text-white px-6 py-3 rounded-lg shadow-lg mb-2 transform transition-all duration-300 translate-x-full opacity-0 flex items-center';
-				toast.innerHTML = icon + '<span>' + message + '</span>';
+				toast.innerHTML = icon + '<span></span>';
+				toast.querySelector('span').textContent = message;
 				
 				document.getElementById('toast-container').appendChild(toast);
 				

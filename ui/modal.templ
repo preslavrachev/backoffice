@@ -55,15 +55,17 @@ templ DeleteConfirmationModal(resource *core.Resource, item interface{}) {
 						Cancel
 					</button>
 					
-					<button type="button"
-							hx-delete={ "/admin/api/" + resource.Name + "/" + fmt.Sprintf("%v", core.GetFieldValue(item, resource.IDField)) }
-							hx-target="closest tr"
-							hx-swap="delete"
-							hx-trigger="click"
-							hx-on::after-request="show = false"
-							class="px-4 py-2 bg-red-600 text-white text-base font-medium rounded-md shadow-sm hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-2 transition duration-200">
-						Delete
-					</button>
+					if resource.CanDelete() {
+						<button type="button"
+								hx-delete={ adminPath(ctx) + "/api/" + resource.Name + "/" + recordID(resource, item) }
+								hx-target="closest tr"
+								hx-swap="delete"
+								hx-trigger="click"
+								hx-on::after-request="show = false"
+								class="px-4 py-2 bg-red-600 text-white text-base font-medium rounded-md shadow-sm hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-2 transition duration-200">
+							Delete
+						</button>
+					}
 				</div>
 			</div>
 		</div>
@@ -114,22 +116,24 @@ templ RelatedItemsModal(title string, items []interface{}, resource *core.Resour
 										</div>
 										if resource != nil {
 											<div class="text-sm text-gray-500">
-												ID: { fmt.Sprintf("%v", core.GetFieldValue(item, resource.IDField)) }
+												ID: { fmt.Sprint(core.GetFieldValue(item, resource.IDField)) }
 											</div>
 										}
 									</div>
 									<div class="flex space-x-2">
 										if resource != nil {
-											<a href={ templ.URL("/admin/" + resource.Name + "/" + fmt.Sprintf("%v", core.GetFieldValue(item, resource.IDField))) }
+											<a href={ templ.URL(adminPath(ctx) + "/" + resource.Name + "/" + recordID(resource, item)) }
 											   class="text-blue-600 hover:text-blue-800 text-sm font-medium">
 												View
 											</a>
-											<button hx-get={ "/admin/api/" + resource.Name + "/" + fmt.Sprintf("%v", core.GetFieldValue(item, resource.IDField)) + "/edit" }
-											        hx-target="body"
-											        hx-swap="beforeend"
-											        class="text-yellow-600 hover:text-yellow-800 text-sm font-medium">
-												Edit
-											</button>
+											if resource.CanUpdate() {
+												<button hx-get={ adminPath(ctx) + "/api/" + resource.Name + "/" + recordID(resource, item) + "/edit" }
+												        hx-target="body"
+												        hx-swap="beforeend"
+												        class="text-yellow-600 hover:text-yellow-800 text-sm font-medium">
+													Edit
+												</button>
+											}
 										}
 									</div>
 								</div>

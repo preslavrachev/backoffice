@@ -1,7 +1,6 @@
 package ui
 
 import "github.com/preslavrachev/backoffice/core"
-import "fmt"
 
 // SidePane creates a sliding side pane overlay
 templ SidePane(title string, content templ.Component) {
@@ -59,39 +58,54 @@ templ SidePane(title string, content templ.Component) {
 
 // SidePaneForm creates a form specifically for the side pane
 templ SidePaneForm(resource *core.Resource, item interface{}, isEdit bool) {
-	if isEdit && item != nil {
-		<form hx-post={ "/admin/api/" + resource.Name + "/" + fmt.Sprintf("%v", core.GetFieldValue(item, resource.IDField)) }
+	@sidePaneForm(resource, recordState(resource, item, isEdit))
+}
+
+templ sidePaneForm(resource *core.Resource, state formState) {
+	@formError(state.Error)
+	if state.IsEdit() {
+		<form hx-post={ adminPath(ctx) + "/api/" + resource.Name + "/" + state.ID }
 		      hx-trigger="submit"
 		      hx-target="#sidepane-overlay"
 		      hx-swap="outerHTML"
 		      class="space-y-6" data-pw="sidepane-edit-form">
 			<input type="hidden" name="_method" value="PUT"/>
-			@SidePaneFormFields(resource, item, isEdit)
-			@SidePaneFormButtons(resource.DisplayName, isEdit)
+			@sidePaneFormFields(resource, state)
+			@SidePaneFormButtons(resource.DisplayName, true)
 		</form>
 	} else {
-		<form hx-post={ "/admin/api/" + resource.Name }
+		<form hx-post={ adminPath(ctx) + "/api/" + resource.Name }
 		      hx-trigger="submit"
 		      hx-target="#sidepane-overlay"
 		      hx-swap="outerHTML"
 		      class="space-y-6" data-pw="sidepane-create-form">
-			@SidePaneFormFields(resource, item, isEdit)
-			@SidePaneFormButtons(resource.DisplayName, isEdit)
+			@sidePaneFormFields(resource, state)
+			@SidePaneFormButtons(resource.DisplayName, false)
 		</form>
 	}
 }
 
 templ SidePaneFormFields(resource *core.Resource, item interface{}, isEdit bool) {
+	@sidePaneFormFields(resource, recordState(resource, item, isEdit))
+}
+
+templ sidePaneFormFields(resource *core.Resource, state formState) {
 	for _, field := range resource.Fields {
-		if !field.PrimaryKey {
+		if !field.PrimaryKey || (!state.IsEdit() && resource.AsksForID()) {
 			<div class="space-y-1" data-pw={ "sidepane-field-group-" + field.Name }>
 				<label for={ field.Name } class="block text-sm font-medium text-gray-700" data-pw={ "sidepane-label-" + field.Name }>
 					{ field.DisplayName }
-					if field.Required {
+					if field.Required || field.PrimaryKey {
 						<span class="text-red-500 ml-1">*</span>
 					}
 				</label>
-				@SidePaneFormField(field, getSidePaneFieldValue(item, field.Name, isEdit))
+				if field.PrimaryKey {
+					<input type="text" name={ field.Name } id={ field.Name } value={ state.Values[field.Name] } required
+						class="block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm sm:text-sm" data-pw={ "sidepane-input-" + field.Name }/>
+				} else {
+					@SidePaneFormField(field, state.Values[field.Name])
+				}
+				@fieldError(state.Errors[field.Name])
 				if field.Type != "" {
 					<p class="text-xs text-gray-500">Type: { field.Type }</p>
 				}
@@ -100,14 +114,17 @@ templ SidePaneFormFields(resource *core.Resource, item interface{}, isEdit bool)
 	}
 }
 
-func getSidePaneFieldValue(item interface{}, fieldName string, isEdit bool) string {
-	if isEdit && item != nil {
-		return fmt.Sprintf("%v", core.GetFieldValue(item, fieldName))
-	}
-	return ""
-}
-
 templ SidePaneFormField(field core.FieldInfo, value string) {
+	if field.IsJSON {
+		<textarea name={ field.Name } id={ field.Name } rows="8" spellcheck="false"
+		       if field.Required {
+		       	required
+		       }
+		       if field.ReadOnly {
+		       	readonly
+		       }
+		       class="block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm font-mono text-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500" data-pw={ "sidepane-input-" + field.Name }>{ value }</textarea>
+	} else {
 	switch field.Type {
 		case "bool":
 			<div class="flex items-center">
@@ -119,6 +136,7 @@ templ SidePaneFormField(field core.FieldInfo, value string) {
 				       	checked
 				       }
 				       class="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded" data-pw={ "sidepane-input-" + field.Name }/>
+				<input type="hidden" name={ field.Name } value="false"/>
 			</div>
 		case "int", "int32", "int64", "uint", "uint32", "uint64":
 			<input type="number" 
@@ -169,6 +187,7 @@ templ SidePaneFormField(field core.FieldInfo, value string) {
 			       	readonly
 			       }
 			       class="block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm placeholder-gray-400 focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm" data-pw={ "sidepane-input-" + field.Name }/>
+	}
 	}
 }
 

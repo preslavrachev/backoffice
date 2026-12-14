@@ -1,0 +1,61 @@
+package ui
+
+import (
+	"fmt"
+	"net/url"
+
+	"github.com/preslavrachev/backoffice/core"
+)
+
+// actionButton runs an action on a record, or asks for its input first
+templ actionButton(resource *core.Resource, item interface{}, action core.CustomAction, testID string) {
+	if action.Input != nil {
+		<button
+			hx-get={ adminPath(ctx) + "/api/" + resource.Name + "/" + recordID(resource, item) + "/action?action_id=" + url.QueryEscape(action.ID) }
+			hx-target="body"
+			hx-swap="beforeend"
+			@click="open = false"
+			class="block w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 hover:text-gray-900"
+			data-pw={ testID }>
+			{ action.Title }…
+		</button>
+	} else {
+		<button
+			hx-post={ adminPath(ctx) + "/api/" + resource.Name + "/" + recordID(resource, item) + "/action" }
+			hx-vals={ fmt.Sprintf(`{"action_id": "%s"}`, action.ID) }
+			hx-confirm={ "Are you sure you want to perform this action: " + action.Title + "?" }
+			@click="open = false"
+			class="block w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 hover:text-gray-900"
+			data-pw={ testID }>
+			{ action.Title }
+		</button>
+	}
+}
+
+templ actionInputForm(form actionForm) {
+	@formError(form.State.Error)
+	<form hx-post={ form.URL }
+	      hx-target="#sidepane-overlay"
+	      hx-swap="outerHTML"
+	      class="space-y-6" data-pw="action-form">
+		<input type="hidden" name="action_id" value={ form.Action.ID }/>
+		for _, field := range form.Fields {
+			<div class="space-y-1">
+				<label for={ field.Name } class="block text-sm font-medium text-gray-700">{ field.DisplayName }</label>
+				@SidePaneFormField(field, form.State.Values[field.Name])
+				@fieldError(form.State.Errors[field.Name])
+			</div>
+		}
+		<div class="flex justify-end space-x-3 pt-6 border-t border-gray-200">
+			<button type="button"
+				class="px-4 py-2 border border-gray-300 shadow-sm text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50"
+				onclick="document.getElementById('sidepane-overlay').remove()" data-pw="action-cancel">
+				Cancel
+			</button>
+			<button type="submit"
+				class="px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white bg-blue-600 hover:bg-blue-700" data-pw="action-submit">
+				{ form.Action.Title }
+			</button>
+		</div>
+	</form>
+}

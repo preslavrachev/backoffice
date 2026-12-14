@@ -30,6 +30,21 @@ type RelationshipInfo struct {
 	DisplayField   string           `json:"display_field"`
 	ForeignKey     string           `json:"foreign_key"`
 	DisplayPattern string           `json:"display_pattern"` // "compact", "badge", "hierarchical"
+	Through        Join             `json:"through"`         // many-to-many only
+}
+
+// Join names the table that links two resources, and its columns.
+type Join struct {
+	Table         string `json:"table"`
+	OwnerColumn   string `json:"owner_column"`
+	RelatedColumn string `json:"related_column"`
+}
+
+// ManyToMany is a relation kept in a join table rather than in a struct field.
+type ManyToMany struct {
+	Name        string `json:"name"`
+	DisplayName string `json:"display_name"`
+	RelationshipInfo
 }
 
 // FieldInfo represents metadata about a struct field
@@ -53,6 +68,7 @@ type FieldInfo struct {
 	IsSortable       bool              `json:"is_sortable"`
 	RenderAs         FieldRenderer     `json:"render_as,omitempty"`
 	MaxPreviewLength int               `json:"max_preview_length,omitempty"`
+	IsJSON           bool              `json:"is_json,omitempty"`
 }
 
 // FieldConfig holds configuration for a field

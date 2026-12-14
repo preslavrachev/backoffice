@@ -29,6 +29,16 @@ DEBUG=true go run examples/sql-example/main.go
 # Admin Panel: http://localhost:8080/admin/
 ```
 
+### Tests
+
+```bash
+go test ./...                       # core, SQL adapter (SQLite), UI
+
+# PostgreSQL tests live in their own module so core stays free of a Postgres driver.
+# They skip unless a DSN is set; each run uses a temporary schema and drops it.
+BACKOFFICE_POSTGRES_DSN="postgres://localhost/backoffice_test?sslmode=disable" go test ./pgtest/
+```
+
 ## Contributing
 
 **Contributors need**: Go 1.24+, [templ CLI](https://templ.guide/)
@@ -51,6 +61,8 @@ backoffice/
 ├── adapters/                   # Data source adapters
 │   └── sql/                   # Pure sql.DB adapter
 │       ├── adapter.go         # Pure database/sql implementation
+│       ├── dialect.go         # SQLite/MySQL vs PostgreSQL syntax
+│       ├── links.go           # Many-to-many queries
 │       └── adapter_test.go    # Comprehensive test suite
 ├── ui/                         # Templ UI components
 │   ├── handlers.go            # HTTP handlers for CRUD operations
@@ -62,6 +74,7 @@ backoffice/
 │   └── *_templ.go            # Generated Go code
 ├── middleware/auth/           # Authentication middleware
 ├── config/                    # Configuration utilities
+├── pgtest/                    # PostgreSQL integration tests (own module)
 └── examples/sql-example/      # Working demo with isolated dependencies
     ├── go.mod                 # Can use convenience libraries (sqlx)
     └── main.go                # Demo with pure sql.DB adapter
