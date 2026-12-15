@@ -60,8 +60,15 @@ func (a *Adapter) loggedQueryContext(ctx context.Context, query string, args ...
 
 // loggedExecContext wraps ExecContext with logging
 func (a *Adapter) loggedExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	return a.loggedExecOn(ctx, a.db, query, args...)
+}
+
+// loggedExecOn runs a statement on the database or on a transaction.
+func (a *Adapter) loggedExecOn(ctx context.Context, conn interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, query string, args ...any) (sql.Result, error) {
 	start := time.Now()
-	result, err := a.db.ExecContext(ctx, query, args...)
+	result, err := conn.ExecContext(ctx, query, args...)
 	duration := time.Since(start)
 
 	if err != nil {
@@ -534,24 +541,39 @@ func (a *Adapter) update(ctx context.Context, resource *core.Resource, id any, d
 	return nil
 }
 
-// Delete deletes a record by ID
+// Delete deletes a record by ID. Rows linking it to related records through
+// a many-to-many join table go with it, in the same transaction.
 func (a *Adapter) Delete(ctx context.Context, resource *core.Resource, id any) error {
-	tableName := a.dialect.quoteTable(a.getTableName(resource))
-
 	// Check if record exists first
-	_, err := a.GetByID(ctx, resource, id)
-	if err != nil {
+	if _, err := a.GetByID(ctx, resource, id); err != nil {
 		return err
 	}
 
-	queryStr := fmt.Sprintf("DELETE FROM %s WHERE %s = %s", tableName, a.primaryKeyColumn(resource), a.dialect.placeholder(1))
-
-	_, err = a.loggedExecContext(ctx, queryStr, id)
+	tx, err := a.db.BeginTx(ctx, nil)
 	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	for _, relation := range resource.ManyToMany {
+		join := relation.Through
+		if join.Table == "" || join.OwnerColumn == "" {
+			continue
+		}
+		table, owner, _ := a.joinNames(join)
+		query := fmt.Sprintf("DELETE FROM %s WHERE %s = %s", table, owner, a.dialect.placeholder(1))
+		if _, err := a.loggedExecOn(ctx, tx, query, id); err != nil {
+			return fmt.Errorf("failed to remove links: %w", err)
+		}
+	}
+
+	query := fmt.Sprintf("DELETE FROM %s WHERE %s = %s",
+		a.dialect.quoteTable(a.getTableName(resource)), a.primaryKeyColumn(resource), a.dialect.placeholder(1))
+	if _, err := a.loggedExecOn(ctx, tx, query, id); err != nil {
 		return fmt.Errorf("failed to delete record: %w", err)
 	}
 
-	return nil
+	return tx.Commit()
 }
 
 // GetSchema returns schema information for the resource

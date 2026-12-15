@@ -198,7 +198,7 @@ The detail page lists the related records, with a picker to attach existing ones
 
 - Detaching deletes the join row only.
 - Give the join table a primary key on both columns, so that two people attaching at once cannot add the same link twice.
-- Deleting a record does not delete its links. Use `ON DELETE CASCADE` on the join table.
+- Deleting a record removes its own join rows in the same transaction. The related records stay. Rows of another resource that link to the deleted record are not found, so either give those foreign keys `ON DELETE CASCADE`, or declare the reverse `WithManyToManyField` on the related resource over the same `Through` table with the two columns swapped.
 - A read-only resource shows its links without attach or detach.
 - A custom adapter needs to implement `core.ManyToManyAdapter`.
 
