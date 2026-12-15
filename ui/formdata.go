@@ -47,12 +47,24 @@ func recordID(resource *core.Resource, item any) string {
 	return url.PathEscape(fmt.Sprintf("%v", core.GetFieldValue(item, resource.IDField)))
 }
 
-// recordState is the form for editing item, or an empty one for creating.
+// recordState is the form for editing item, or a new one for creating.
 func recordState(resource *core.Resource, item any, isEdit bool) formState {
 	if !isEdit {
-		return newFormState(resource, nil)
+		return newRecordState(resource)
 	}
 	return newFormState(resource, item)
+}
+
+// newRecordState is the form for a new record, which opens with the fields'
+// defaults. A submitted form never gets them, as they were not submitted.
+func newRecordState(resource *core.Resource) formState {
+	state := newFormState(resource, nil)
+	for _, field := range resource.Fields {
+		if field.DefaultVal != nil {
+			state.Values[field.Name] = defaultText(field)
+		}
+	}
+	return state
 }
 
 // newFormState fills a form from a record, or leaves it empty when item is nil.
@@ -71,6 +83,19 @@ func newFormState(resource *core.Resource, item any) formState {
 		}
 	}
 	return state
+}
+
+// defaultText is a field's default as its input shows it. A JSON field may be
+// given its default as JSON text, which is kept as written.
+func defaultText(field core.FieldInfo) string {
+	if text, isText := field.DefaultVal.(string); isText && field.IsJSON {
+		var pretty bytes.Buffer
+		if json.Indent(&pretty, []byte(text), "", "  ") != nil {
+			return text
+		}
+		return pretty.String()
+	}
+	return formValue(reflect.ValueOf(field.DefaultVal), field.IsJSON)
 }
 
 // formValue is the text of an input that parseFieldValue reads back.

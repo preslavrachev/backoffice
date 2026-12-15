@@ -231,7 +231,7 @@ func (h *BackOfficeHandler) renderCreateForm(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	h.renderForm(w, r, resource, newFormState(resource, nil), http.StatusOK)
+	h.renderForm(w, r, resource, newRecordState(resource), http.StatusOK)
 }
 
 // renderEditForm renders the edit form page
@@ -583,7 +583,7 @@ func (h *BackOfficeHandler) renderCreateSidePane(w http.ResponseWriter, r *http.
 		return
 	}
 
-	h.renderSidePane(w, r, resource, newFormState(resource, nil))
+	h.renderSidePane(w, r, resource, newRecordState(resource))
 }
 
 // renderEditSidePane renders the edit form in a side pane

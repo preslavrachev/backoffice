@@ -81,6 +81,8 @@ admin.RegisterResource(&User{}).
     })
 ```
 
+`Default(value)` fills the field when the create form opens, formatted as an existing value would be. A JSON field may be given its default as JSON text. The default is not applied on edit, and the database only gets it when the form is submitted.
+
 ## Derived Fields
 
 Add computed fields that don't exist in your database:
