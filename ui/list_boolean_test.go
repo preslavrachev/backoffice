@@ -65,7 +65,7 @@ func TestListBooleanFieldIntegration(t *testing.T) {
 			// Render the full list
 			var sb strings.Builder
 			ctx := context.Background()
-			items := []interface{}{testEntity}
+			items := []any{testEntity}
 
 			err := List(resource, items, 1, "").Render(ctx, &sb)
 			if err != nil {

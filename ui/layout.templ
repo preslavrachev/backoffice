@@ -12,7 +12,7 @@ templ LayoutWithAuth(title string, content templ.Component, user *auth.AuthUser)
 	<head>
 		<meta charset="UTF-8"/>
 		<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-		<title>{ title } - BackOffice Admin</title>
+		<title>{ title } - { panelTitle(ctx) }</title>
 		<script src="https://cdn.tailwindcss.com"></script>
 		<script src="https://unpkg.com/alpinejs@3.x.x/dist/cdn.min.js" defer></script>
 		<script src="https://unpkg.com/htmx.org@1.9.12"></script>
@@ -41,9 +41,8 @@ templ LayoutWithAuth(title string, content templ.Component, user *auth.AuthUser)
 					<div class="flex justify-between items-center py-6">
 						<div>
 							<h1 class="text-3xl font-bold text-gray-900">
-								<a href={ templ.URL(homePath(ctx)) } class="hover:text-gray-700" data-pw="admin-home-link">BackOffice Admin</a>
+								<a href={ templ.URL(homePath(ctx)) } class="hover:text-gray-700" data-pw="admin-home-link">{ panelTitle(ctx) }</a>
 							</h1>
-							<p class="text-sm text-gray-500">Admin Panel</p>
 						</div>
 						<div class="flex items-center space-x-4">
 							if user != nil {
@@ -56,10 +55,6 @@ templ LayoutWithAuth(title string, content templ.Component, user *auth.AuthUser)
 										Logout
 									</button>
 								</form>
-							} else {
-								<div class="text-sm text-gray-500">
-									<span>Go Admin Panel</span>
-								</div>
 							}
 						</div>
 					</div>

@@ -88,7 +88,7 @@ func (a *Adapter) getTableName(resource *core.Resource) string {
 
 	// Convert struct name to snake_case table name
 	modelType := resource.ModelType
-	if modelType.Kind() == reflect.Ptr {
+	if modelType.Kind() == reflect.Pointer {
 		modelType = modelType.Elem()
 	}
 

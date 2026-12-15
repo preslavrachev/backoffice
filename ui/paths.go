@@ -18,6 +18,7 @@ const defaultBasePath = "/admin"
 type mount struct {
 	basePath   string // without a trailing slash, empty at the root
 	logoutPath string
+	title      string
 	nav        []navLink
 }
 
@@ -31,7 +32,7 @@ type panelContextKey struct{}
 // withPanel makes the mount point and the navigation known to each request.
 func withPanel(bo *core.BackOffice, basePath string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		current := mount{basePath: basePath, logoutPath: "/logout"}
+		current := mount{basePath: basePath, logoutPath: "/logout", title: bo.GetConfig().Title}
 		if config := bo.GetAuth(); config != nil {
 			current.logoutPath = cmp.Or(config.LogoutPath, current.logoutPath)
 		}
@@ -75,6 +76,11 @@ func adminPath(ctx context.Context) string {
 // homePath is the address of the panel's index page.
 func homePath(ctx context.Context) string {
 	return cmp.Or(adminPath(ctx), "/")
+}
+
+// panelTitle is the name the panel was given.
+func panelTitle(ctx context.Context) string {
+	return cmp.Or(currentMount(ctx).title, core.DefaultTitle)
 }
 
 func logoutPath(ctx context.Context) string {

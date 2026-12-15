@@ -2,38 +2,40 @@ package ui
 
 templ LoginPage(title, errorMessage, returnURL string) {
 	<!DOCTYPE html>
-	<html>
+	<html lang="en">
 		<head>
-			<title>Login - { title }</title>
-			<style>
-				body { font-family: sans-serif; margin: 40px; }
-				.login-form { max-width: 400px; margin: 0 auto; }
-				.form-group { margin-bottom: 15px; }
-				label { display: block; margin-bottom: 5px; }
-				input[type=text], input[type=password] { width: 100%; padding: 8px; border: 1px solid #ccc; }
-				button { background: #007bff; color: white; padding: 10px 20px; border: none; cursor: pointer; }
-				.error { color: red; margin-bottom: 15px; }
-			</style>
+			<meta charset="UTF-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+			<title>Sign in - { title }</title>
+			<script src="https://cdn.tailwindcss.com"></script>
 		</head>
-		<body>
-			<div class="login-form">
-				<h1>Login to { title }</h1>
-				if errorMessage != "" {
-					<div class="error">{ errorMessage }</div>
-				}
-				<form method="post">
-					@CSRFField()
-					<input type="hidden" name="return" value={ returnURL }/>
-					<div class="form-group">
-						<label>Username:</label>
-						<input type="text" name="username" required/>
-					</div>
-					<div class="form-group">
-						<label>Password:</label>
-						<input type="password" name="password" required/>
-					</div>
-					<button type="submit">Login</button>
-				</form>
+		<body class="bg-gray-100">
+			<div class="min-h-screen flex items-center justify-center px-4">
+				<div class="w-full max-w-sm bg-white rounded-lg border border-gray-200 shadow-sm p-8" data-pw="login-card">
+					<h1 class="text-2xl font-bold text-gray-900" data-pw="login-title">{ title }</h1>
+					<p class="mt-1 mb-6 text-sm text-gray-500">Sign in</p>
+					if errorMessage != "" {
+						<div class="mb-4 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" data-pw="form-error">{ errorMessage }</div>
+					}
+					<form method="post" class="space-y-4">
+						@CSRFField()
+						<input type="hidden" name="return" value={ returnURL }/>
+						<div>
+							<label for="username" class="block text-sm font-medium text-gray-700">Username</label>
+							<input type="text" name="username" id="username" required autofocus autocomplete="username"
+							       class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm" data-pw="input-username"/>
+						</div>
+						<div>
+							<label for="password" class="block text-sm font-medium text-gray-700">Password</label>
+							<input type="password" name="password" id="password" required autocomplete="current-password"
+							       class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm" data-pw="input-password"/>
+						</div>
+						<button type="submit"
+						        class="w-full inline-flex justify-center px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500" data-pw="submit-button">
+							Sign in
+						</button>
+					</form>
+				</div>
 			</div>
 		</body>
 	</html>

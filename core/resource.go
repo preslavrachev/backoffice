@@ -95,15 +95,15 @@ func (r *Resource) GetEffectiveDefaultSort() SortField {
 // DiscoverFields extracts field information from the struct using reflection
 func (r *Resource) DiscoverFields() error {
 	t := r.ModelType
-	if t.Kind() == reflect.Ptr {
+	if t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
 
 	r.Fields = make([]FieldInfo, 0)
 
 	// First, discover primary key field (always needed for CRUD operations)
-	for i := 0; i < t.NumField(); i++ {
-		field := t.Field(i)
+	for field := range t.Fields() {
+		field := field
 
 		// Skip unexported fields
 		if !field.IsExported() {
@@ -174,8 +174,8 @@ func (r *Resource) DiscoverFields() error {
 		} else {
 			// Find the corresponding struct field
 			var structField *reflect.StructField
-			for i := 0; i < t.NumField(); i++ {
-				field := t.Field(i)
+			for field := range t.Fields() {
+				field := field
 				if field.Name == fieldName {
 					structField = &field
 					break
@@ -257,7 +257,7 @@ func detectRelationship(field reflect.StructField, structType reflect.Type) *Rel
 		relatedFieldName := strings.TrimSuffix(fieldName, "ID")
 		if relatedField, hasRelatedField := structType.FieldByName(relatedFieldName); hasRelatedField {
 			// Check if the related field is a pointer to a struct
-			if relatedField.Type.Kind() == reflect.Ptr && relatedField.Type.Elem().Kind() == reflect.Struct {
+			if relatedField.Type.Kind() == reflect.Pointer && relatedField.Type.Elem().Kind() == reflect.Struct {
 				return &RelationshipInfo{
 					Type:           RelationshipManyToOne,
 					RelatedModel:   relatedField.Type.Elem().Name(),
@@ -270,7 +270,7 @@ func detectRelationship(field reflect.StructField, structType reflect.Type) *Rel
 	}
 
 	// Pattern 2: Field is a pointer to a struct (database association)
-	if fieldType.Kind() == reflect.Ptr && fieldType.Elem().Kind() == reflect.Struct {
+	if fieldType.Kind() == reflect.Pointer && fieldType.Elem().Kind() == reflect.Struct {
 		// Check if there's a corresponding ID field
 		foreignKeyName := fieldName + "ID"
 		if _, hasForeignKey := structType.FieldByName(foreignKeyName); hasForeignKey {
@@ -316,7 +316,7 @@ func GetFieldValue(item any, fieldName string) any {
 	}
 
 	val := reflect.ValueOf(item)
-	if val.Kind() == reflect.Ptr {
+	if val.Kind() == reflect.Pointer {
 		if val.IsNil() {
 			return nil
 		}
@@ -426,7 +426,7 @@ func FormatFieldValueForDisplay(item any, field *FieldInfo) string {
 	}
 
 	// Handle pointer fields that might be nil
-	if reflectVal.Kind() == reflect.Ptr {
+	if reflectVal.Kind() == reflect.Pointer {
 		if reflectVal.IsNil() {
 			return ""
 		}
@@ -481,7 +481,7 @@ func FormatFieldValueForDisplayWithResource(item any, field *FieldInfo, resource
 	}
 
 	// Handle pointer fields that might be nil
-	if reflectVal.Kind() == reflect.Ptr {
+	if reflectVal.Kind() == reflect.Pointer {
 		if reflectVal.IsNil() {
 			return ""
 		}
@@ -574,7 +574,7 @@ func (r *Resource) structField(name string) (reflect.StructField, bool) {
 		return reflect.StructField{}, false
 	}
 	t := r.ModelType
-	if t.Kind() == reflect.Ptr {
+	if t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
 	return t.FieldByName(name)
@@ -640,7 +640,7 @@ func (r *Resource) GetColumnName(fieldName string) string {
 // Priority order: db -> gorm -> json
 func (r *Resource) parseStructTags(fieldName string) string {
 	t := r.ModelType
-	if t.Kind() == reflect.Ptr {
+	if t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
 
@@ -677,8 +677,8 @@ func (r *Resource) parseStructTags(fieldName string) string {
 
 	// Priority 3: json tag as fallback (extract field name before options)
 	if jsonTag := field.Tag.Get("json"); jsonTag != "" && jsonTag != "-" {
-		if idx := strings.Index(jsonTag, ","); idx != -1 {
-			return jsonTag[:idx]
+		if before, _, ok := strings.Cut(jsonTag, ","); ok {
+			return before
 		}
 		return jsonTag
 	}
@@ -696,7 +696,7 @@ func (r *Resource) ParseID(idStr string) (any, error) {
 
 	// Get the underlying type (handle pointers)
 	idType := r.IDFieldType
-	if idType.Kind() == reflect.Ptr {
+	if idType.Kind() == reflect.Pointer {
 		idType = idType.Elem()
 	}
 

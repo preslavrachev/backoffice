@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -128,7 +129,7 @@ func (h *BackOfficeHandler) renderIndex(w http.ResponseWriter, r *http.Request) 
 
 	// Get user from context for auth-aware layout
 	user, _ := auth.GetAuthUser(r.Context())
-	layoutComponent := LayoutWithAuth(h.bo.GetConfig().Title, indexComponent, user)
+	layoutComponent := LayoutWithAuth("Home", indexComponent, user)
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := layoutComponent.Render(r.Context(), w); err != nil {
@@ -569,8 +570,8 @@ func (h *BackOfficeHandler) handleDeleteResourceFromDetail(w http.ResponseWriter
 }
 
 // newInstance creates a new instance of the given type
-func newInstance(t reflect.Type) interface{} {
-	if t.Kind() == reflect.Ptr {
+func newInstance(t reflect.Type) any {
+	if t.Kind() == reflect.Pointer {
 		return reflect.New(t.Elem()).Interface()
 	}
 	return reflect.New(t).Interface()
@@ -695,11 +696,11 @@ func (h *BackOfficeHandler) handleRelatedItemsModal(w http.ResponseWriter, r *ht
 	// Extract the related items from the specified field
 	relatedItems := core.GetFieldValue(item, fieldName)
 	if relatedItems == nil {
-		relatedItems = []interface{}{}
+		relatedItems = []any{}
 	}
 
 	// Convert to slice of interfaces
-	var items []interface{}
+	var items []any
 	reflectVal := reflect.ValueOf(relatedItems)
 	if reflectVal.Kind() == reflect.Slice || reflectVal.Kind() == reflect.Array {
 		for i := 0; i < reflectVal.Len(); i++ {
@@ -896,12 +897,7 @@ func isReservedParam(param string) bool {
 		"success", "resource", "page", "load_more",
 	}
 
-	for _, r := range reserved {
-		if param == r {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(reserved, param)
 }
 
 // handleCustomAction handles execution of custom actions

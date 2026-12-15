@@ -1,6 +1,7 @@
 package core
 
 import (
+	"maps"
 	"os"
 	"strconv"
 	"time"
@@ -78,9 +79,7 @@ func NewQuery() *Query {
 
 // WithFilters adds filters to the query
 func (q *Query) WithFilters(filters map[string]any) *Query {
-	for k, v := range filters {
-		q.Filters[k] = v
-	}
+	maps.Copy(q.Filters, filters)
 	return q
 }
 
@@ -119,9 +118,7 @@ func (q *Query) NextPage() *Query {
 	}
 
 	// Copy filters
-	for k, v := range q.Filters {
-		nextQuery.Filters[k] = v
-	}
+	maps.Copy(nextQuery.Filters, q.Filters)
 
 	// Copy sort fields
 	copy(nextQuery.Sort, q.Sort)

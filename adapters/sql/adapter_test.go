@@ -114,7 +114,7 @@ func createTestResource() *core.Resource {
 		DisplayName: "Test User",
 		PluralName:  "Test Users",
 		Model:       &TestUser{},
-		ModelType:   reflect.TypeOf(&TestUser{}),
+		ModelType:   reflect.TypeFor[*TestUser](),
 		Fields: []core.FieldInfo{
 			{Name: "ID", Type: "uint", PrimaryKey: true},
 			{Name: "Name", Type: "string"},

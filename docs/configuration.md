@@ -39,6 +39,14 @@ authConfig.SecureCookies = true
 
 `RenderAsHTML` and `RenderAsRichText` put the stored value into the detail page as raw HTML, like Django's `mark_safe`. That is a trust boundary: **never use them on HTML that users supply.** Such HTML runs as script in the administrator's browser, with the administrator's rights.
 
+## Panel Title
+
+The login page, the header and each page title show "BackOffice Admin" unless you name the panel:
+
+```go
+admin := core.New(adapter, auth.WithNoAuth()).WithTitle("Acme Desk")
+```
+
 ## Resource Registration
 
 Simple struct registration with fluent configuration:

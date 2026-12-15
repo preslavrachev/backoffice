@@ -42,6 +42,13 @@ func (bo *BackOffice) WithPage(id, title string, handler http.Handler) *BackOffi
 	return bo
 }
 
+// WithTitle names the panel. The login page, the page titles and the header
+// show it. It is DefaultTitle until set.
+func (bo *BackOffice) WithTitle(title string) *BackOffice {
+	bo.config.Title = title
+	return bo
+}
+
 // GetPages returns the custom pages in the order they were registered.
 func (bo *BackOffice) GetPages() []Page {
 	return bo.pages
@@ -65,6 +72,9 @@ type ResourceConfig struct {
 	ReadOnly    bool   `json:"read_only"`
 }
 
+// DefaultTitle names a panel until WithTitle sets another name.
+const DefaultTitle = "BackOffice Admin"
+
 // New creates a new BackOffice instance with the given adapter and auth configuration
 func New(adapter Adapter, authConfig auth.AuthConfig) *BackOffice {
 	return &BackOffice{
@@ -73,7 +83,7 @@ func New(adapter Adapter, authConfig auth.AuthConfig) *BackOffice {
 		resourceOrder: make([]string, 0),
 		config: &Config{
 			BasePath:     "/admin",
-			Title:        "BackOffice Admin",
+			Title:        DefaultTitle,
 			ItemsPerPage: 20,
 			Resources:    make(map[string]*ResourceConfig),
 			Middleware:   []func(http.Handler) http.Handler{},
@@ -85,7 +95,7 @@ func New(adapter Adapter, authConfig auth.AuthConfig) *BackOffice {
 // RegisterResource registers a new resource with the admin panel
 func (bo *BackOffice) RegisterResource(model any) *ResourceBuilder {
 	modelType := reflect.TypeOf(model)
-	if modelType.Kind() != reflect.Ptr {
+	if modelType.Kind() != reflect.Pointer {
 		panic("RegisterResource expects a pointer to a struct")
 	}
 
@@ -413,14 +423,14 @@ func (rb *RelationshipBuilder) SidebarDisplay() *RelationshipBuilder {
 // Helper functions for generating names
 func generateDisplayName(name string) string {
 	// Convert CamelCase to "Display Name"
-	result := ""
+	var result strings.Builder
 	for i, r := range name {
 		if i > 0 && r >= 'A' && r <= 'Z' {
-			result += " "
+			result.WriteString(" ")
 		}
-		result += string(r)
+		result.WriteString(string(r))
 	}
-	return result
+	return result.String()
 }
 
 func generatePluralName(name string) string {
@@ -436,8 +446,8 @@ func generateTableName(name string) string {
 
 // Basic pluralization - can be enhanced later
 func pluralize(word string) string {
-	if strings.HasSuffix(word, "y") {
-		return strings.TrimSuffix(word, "y") + "ies"
+	if before, ok := strings.CutSuffix(word, "y"); ok {
+		return before + "ies"
 	}
 	if strings.HasSuffix(word, "s") || strings.HasSuffix(word, "x") ||
 		strings.HasSuffix(word, "z") || strings.HasSuffix(word, "ch") ||

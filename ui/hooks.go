@@ -95,8 +95,8 @@ func (d detacher) value(value reflect.Value) {
 			d.value(value.Index(i))
 		}
 	case reflect.Struct:
-		for i := range value.NumField() {
-			d.value(value.Field(i))
+		for _, field := range value.Fields() {
+			d.value(field)
 		}
 	}
 }

@@ -71,7 +71,7 @@ func TestResourceOrderConsistency(t *testing.T) {
 
 	// Get ordered resources multiple times
 	var orders [][]string
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		orderedResources := admin.GetResources()
 		var order []string
 		for _, resource := range orderedResources {
