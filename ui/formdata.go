@@ -147,45 +147,73 @@ func readForm(r *http.Request, resource *core.Resource, recordID string, stored 
 	var set []string
 	for _, field := range resource.Fields {
 		target := record.FieldByName(field.Name)
+		if field.PrimaryKey || !target.IsValid() || !target.CanSet() {
+			continue
+		}
+
+		// A read-only field shows what is stored, whatever was submitted
+		if field.ReadOnly {
+			if storedRecord.IsValid() {
+				state.Values[field.Name] = formValue(storedRecord.FieldByName(field.Name), field.IsJSON)
+			}
+			continue
+		}
+
+		// A field left out of an edit stays as it is
 		submitted := r.PostForm[field.Name]
-		if field.PrimaryKey || !target.IsValid() || !target.CanSet() || len(submitted) == 0 {
+		sent := len(submitted) > 0
+		if !sent && state.IsEdit() {
 			continue
 		}
 
 		// A ticked checkbox sends its value ahead of the hidden "false" behind it
-		text := submitted[0]
-		state.Values[field.Name] = text
-		if field.ReadOnly {
-			continue
+		var text string
+		if sent {
+			text = submitted[0]
+			state.Values[field.Name] = text
 		}
 		if field.Required && target.Kind() != reflect.Bool && strings.TrimSpace(text) == "" {
 			state.Errors[field.Name] = "This field is required"
 			continue
 		}
-
-		switch err := parseFieldValue(target, text, field.IsJSON); {
-		case errors.Is(err, errNotEditable):
-		case err != nil:
-			state.Errors[field.Name] = err.Error()
-		case showsStoredTime(target, storedRecord, field.Name):
-			target.Set(storedRecord.FieldByName(field.Name))
-		default:
-			set = append(set, field.Name)
+		if !sent {
+			continue
 		}
+
+		err := parseFieldValue(target, text, field.IsJSON)
+		if errors.Is(err, errNotEditable) {
+			continue
+		}
+		if err != nil {
+			state.Errors[field.Name] = err.Error()
+			continue
+		}
+		if showsStoredTime(target, storedRecord, field.Name) {
+			// The field is not written, but Update, which adapters without
+			// UpdateFields fall back to, writes what the record holds
+			target.Set(storedRecord.FieldByName(field.Name))
+			continue
+		}
+		set = append(set, field.Name)
 	}
 
 	if !state.IsEdit() && resource.AsksForID() {
-		id := r.PostForm.Get(resource.IDField)
-		state.Values[resource.IDField] = id
-		// These cannot be told apart from the panel's own addresses
-		if slices.Contains([]string{"", ".", "..", "new"}, id) {
-			state.Errors[resource.IDField] = `Enter an ID other than ".", ".." or "new"`
-		} else {
-			record.FieldByName(resource.IDField).SetString(id)
-		}
+		readRecordID(r.PostForm, resource, record, &state)
 	}
 
 	return item, set, state
+}
+
+// readRecordID takes the ID a new record is given from the form.
+func readRecordID(form url.Values, resource *core.Resource, record reflect.Value, state *formState) {
+	id := form.Get(resource.IDField)
+	state.Values[resource.IDField] = id
+	// These cannot be told apart from the panel's own addresses
+	if slices.Contains([]string{"", ".", "..", "new"}, id) {
+		state.Errors[resource.IDField] = `Enter an ID other than ".", ".." or "new"`
+		return
+	}
+	record.FieldByName(resource.IDField).SetString(id)
 }
 
 // errNotEditable marks field types that a form shows but cannot write.
