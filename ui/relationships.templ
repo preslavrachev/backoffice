@@ -113,6 +113,7 @@ func getListRelationshipFieldValue(item interface{}, fieldName string) string {
 
 // Helper function to format field values for display
 func formatListFieldValue(value interface{}) string {
+	value = core.NullableValue(value)
 	if value == nil {
 		return ""
 	}

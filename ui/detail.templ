@@ -49,7 +49,7 @@ templ Detail(resource *core.Resource, item interface{}) {
 												@templ.Raw(fmt.Sprintf("%v", core.GetFieldValue(item, field.Name)))
 											</div>
 										} else {
-											@FormatFieldValue(field, core.GetFieldValue(item, field.Name))
+											@FormatFieldValue(field, core.NullableValue(core.GetFieldValue(item, field.Name)))
 										}
 									</dd>
 								</div>

@@ -1,6 +1,6 @@
 module github.com/preslavrachev/backoffice
 
-go 1.24
+go 1.26
 
 require (
 	github.com/a-h/templ v0.3.943

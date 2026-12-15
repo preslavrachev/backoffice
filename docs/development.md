@@ -11,7 +11,7 @@
 
 ## Development Workflow
 
-**Prerequisites**: Go 1.24+, templ CLI (for development)
+**Prerequisites**: Go 1.26+, templ CLI (for development)
 
 ```bash
 # For development (if modifying templ files):
@@ -41,7 +41,7 @@ BACKOFFICE_POSTGRES_DSN="postgres://localhost/backoffice_test?sslmode=disable" g
 
 ## Contributing
 
-**Contributors need**: Go 1.24+, [templ CLI](https://templ.guide/)
+**Contributors need**: Go 1.26+, [templ CLI](https://templ.guide/)
 **End users need**: Just Go - templates are pre-compiled
 
 Modify `.templ` files → run `templ generate` → commit both `.templ` and `*_templ.go`
@@ -82,6 +82,6 @@ backoffice/
 
 ## Tech Stack
 
-**Backend**: Go 1.24+, net/http or any HTTP router (Gin, Echo, Chi), templ
+**Backend**: Go 1.26+, net/http or any HTTP router (Gin, Echo, Chi), templ
 **Frontend**: Tailwind CSS, HTMX, minimal Alpine.js
 **Build**: Go modules with adapter architecture, pre-compiled templ components

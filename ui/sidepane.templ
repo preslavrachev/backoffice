@@ -163,8 +163,9 @@ templ SidePaneFormField(field core.FieldInfo, value string) {
 			       	readonly
 			       }
 			       class="mt-1 shadow-sm focus:ring-blue-500 focus:border-blue-500 block w-full sm:text-sm border-gray-300 rounded-md" data-pw={ "sidepane-input-" + field.Name }/>
-		case "time.Time":
+		case "time.Time", "sql.NullTime":
 			<input type="datetime-local" 
+			       step="any"
 			       name={ field.Name } 
 			       id={ field.Name }
 			       value={ value }

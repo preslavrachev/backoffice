@@ -38,9 +38,9 @@ templ DeleteConfirmationModal(resource *core.Resource, item interface{}) {
 						<div class="mt-4 p-3 bg-gray-50 rounded text-left">
 							<p class="text-xs text-gray-600 mb-1">Record details:</p>
 							for _, field := range resource.Fields {
-								if field.PrimaryKey || len(fmt.Sprintf("%v", core.GetFieldValue(item, field.Name))) < 50 {
+								if field.PrimaryKey || len(fmt.Sprintf("%v", core.NullableValue(core.GetFieldValue(item, field.Name)))) < 50 {
 									<div class="text-sm">
-										<strong>{ field.DisplayName }:</strong> { fmt.Sprintf("%v", core.GetFieldValue(item, field.Name)) }
+										<strong>{ field.DisplayName }:</strong> { fmt.Sprintf("%v", core.NullableValue(core.GetFieldValue(item, field.Name))) }
 									</div>
 								}
 							}

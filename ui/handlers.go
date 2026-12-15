@@ -319,7 +319,13 @@ func (h *BackOfficeHandler) handleUpdateResource(w http.ResponseWriter, r *http.
 		return
 	}
 
-	if state := h.updateRecord(r, resource, id, url.PathEscape(idStr)); !state.valid() {
+	stored, err := h.bo.GetAdapter().GetByID(r.Context(), resource, id)
+	if err != nil {
+		h.writeHTTPError(w, fmt.Sprintf("Failed to get item: %v", err), http.StatusNotFound)
+		return
+	}
+
+	if state := h.updateRecord(r, resource, id, url.PathEscape(idStr), stored); !state.valid() {
 		h.renderForm(w, r, resource, state, http.StatusUnprocessableEntity)
 		return
 	}
@@ -331,7 +337,7 @@ func (h *BackOfficeHandler) handleUpdateResource(w http.ResponseWriter, r *http.
 // createRecord saves the submitted form as a new record. The returned state
 // says what was wrong when it could not.
 func (h *BackOfficeHandler) createRecord(r *http.Request, resource *core.Resource) (any, formState) {
-	item, _, state := readForm(r, resource, "")
+	item, _, state := readForm(r, resource, "", nil)
 	if !state.valid() {
 		return item, state
 	}
@@ -356,10 +362,11 @@ func (h *BackOfficeHandler) createRecord(r *http.Request, resource *core.Resourc
 	return item, state
 }
 
-// updateRecord writes the submitted form to the record. Adapters that cannot
+// updateRecord writes the submitted form to the record, which is stored as it
+// is now. Adapters that cannot
 // write named fields fall back to Update, which skips zero values.
-func (h *BackOfficeHandler) updateRecord(r *http.Request, resource *core.Resource, id any, recordID string) formState {
-	item, fields, state := readForm(r, resource, recordID)
+func (h *BackOfficeHandler) updateRecord(r *http.Request, resource *core.Resource, id any, recordID string, stored any) formState {
+	item, fields, state := readForm(r, resource, recordID, stored)
 	if !state.valid() {
 		return state
 	}
@@ -656,7 +663,13 @@ func (h *BackOfficeHandler) handleUpdateResourceAPI(w http.ResponseWriter, r *ht
 		return
 	}
 
-	if state := h.updateRecord(r, resource, id, url.PathEscape(idStr)); !state.valid() {
+	stored, err := h.bo.GetAdapter().GetByID(r.Context(), resource, id)
+	if err != nil {
+		h.writeHTTPErrorWithToast(w, fmt.Sprintf("Failed to get item: %v", err), http.StatusNotFound, "error")
+		return
+	}
+
+	if state := h.updateRecord(r, resource, id, url.PathEscape(idStr), stored); !state.valid() {
 		h.renderSidePane(w, r, resource, state)
 		return
 	}

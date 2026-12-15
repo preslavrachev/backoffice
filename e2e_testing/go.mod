@@ -1,6 +1,6 @@
 module backoffice-e2e-testing
 
-go 1.24
+go 1.26
 
 require github.com/playwright-community/playwright-go v0.5200.0
 

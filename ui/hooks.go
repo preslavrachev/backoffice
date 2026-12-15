@@ -25,7 +25,7 @@ func (h *BackOfficeHandler) beforeUpdate(r *http.Request, resource *core.Resourc
 	record.Elem().Set(stored)
 	detacher{}.model(record.Elem())
 
-	submitted, fields, _ := readForm(r, resource, recordID)
+	submitted, fields, _ := readForm(r, resource, recordID, item)
 	for _, name := range fields {
 		record.Elem().FieldByName(name).Set(reflect.ValueOf(submitted).Elem().FieldByName(name))
 	}

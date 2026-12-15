@@ -162,7 +162,7 @@ func Detail(resource *core.Resource, item interface{}) templ.Component {
 						return templ_7745c5c3_Err
 					}
 				} else {
-					templ_7745c5c3_Err = FormatFieldValue(field, core.GetFieldValue(item, field.Name)).Render(ctx, templ_7745c5c3_Buffer)
+					templ_7745c5c3_Err = FormatFieldValue(field, core.NullableValue(core.GetFieldValue(item, field.Name))).Render(ctx, templ_7745c5c3_Buffer)
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}

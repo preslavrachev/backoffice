@@ -77,13 +77,13 @@ See [Configuration docs](docs/configuration.md) for detailed examples.
 
 ## Tech Stack
 
-**Backend**: Go 1.24+, net/http (or any router), templ
+**Backend**: Go 1.26+, net/http (or any router), templ
 **Frontend**: Tailwind CSS, HTMX
 **Database**: Pure `database/sql` (no ORM required)
 
 ## Development
 
-**For contributors**: Go 1.24+, [templ CLI](https://templ.guide/)
+**For contributors**: Go 1.26+, [templ CLI](https://templ.guide/)
 **For users**: Just Go - templates are pre-compiled
 
 See [Development docs](docs/development.md) for complete guide.

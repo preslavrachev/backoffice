@@ -211,7 +211,7 @@ See [docs/configuration.md](docs/configuration.md) for every option.
 
 ## Contributing
 
-**Contributors need**: Go 1.24+, [templ CLI](https://templ.guide/)
+**Contributors need**: Go 1.26+, [templ CLI](https://templ.guide/)
 **End users need**: Just Go - templates are pre-compiled
 
 Modify `.templ` files → run `templ generate` → commit both `.templ` and `*_templ.go`

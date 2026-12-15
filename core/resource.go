@@ -406,7 +406,7 @@ func FormatFieldValueForDisplay(item any, field *FieldInfo) string {
 		return field.ComputeFunc(item)
 	}
 
-	value := GetFieldValue(item, field.Name)
+	value := NullableValue(GetFieldValue(item, field.Name))
 	if value == nil {
 		return ""
 	}
@@ -453,7 +453,7 @@ func FormatFieldValueForDisplay(item any, field *FieldInfo) string {
 // FormatFieldValueForDisplayWithResource formats field values for display in UI templates
 // Using resource context for better handling of computed fields
 func FormatFieldValueForDisplayWithResource(item any, field *FieldInfo, resource *Resource) string {
-	value := GetFieldValueWithResource(item, field, resource)
+	value := NullableValue(GetFieldValueWithResource(item, field, resource))
 	if value == nil {
 		return ""
 	}

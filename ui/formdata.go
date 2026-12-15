@@ -2,6 +2,8 @@ package ui
 
 import (
 	"bytes"
+	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,9 +13,16 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/preslavrachev/backoffice/core"
 )
+
+// inputTimeLayout is how a datetime-local input reads and writes a time, in
+// UTC. Browsers blank an input that holds more than milliseconds.
+const inputTimeLayout = "2006-01-02T15:04:05.999"
+
+var timeType = reflect.TypeFor[time.Time]()
 
 // formState is what a create or edit form shows: the record's values, or what
 // was submitted together with what was wrong with it.
@@ -78,6 +87,10 @@ func formValue(value reflect.Value, isJSON bool) string {
 	}
 
 	switch {
+	case core.IsNullable(value.Type()):
+		return nullableText(value.Interface())
+	case value.Type() == timeType:
+		return timeText(value.Interface().(time.Time))
 	case value.Kind() == reflect.String:
 		return value.String()
 	case value.CanInt():
@@ -90,12 +103,44 @@ func formValue(value reflect.Value, isJSON bool) string {
 	return fmt.Sprintf("%v", value.Interface())
 }
 
+// showsStoredTime reports whether a submitted time is the stored one as an
+// input shows it. The input holds only milliseconds, so saving it would
+// cut off the rest of a time that nobody changed.
+func showsStoredTime(submitted, storedRecord reflect.Value, name string) bool {
+	if !storedRecord.IsValid() {
+		return false
+	}
+	submittedTime, isTime := core.NullableValue(submitted.Interface()).(time.Time)
+	storedTime, wasTime := core.NullableValue(storedRecord.FieldByName(name).Interface()).(time.Time)
+	return isTime && wasTime && submittedTime.Equal(storedTime.UTC().Truncate(time.Millisecond))
+}
+
+// nullableText is the text of an input for a wrapper such as sql.NullString.
+func nullableText(wrapper any) string {
+	switch inner := core.NullableValue(wrapper).(type) {
+	case nil:
+		return ""
+	case time.Time:
+		return timeText(inner)
+	default:
+		return fmt.Sprint(inner)
+	}
+}
+
+func timeText(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(inputTimeLayout)
+}
+
 // readForm builds a record from a submitted form. It also lists the fields it
 // set, so that an update leaves every other field as it is. recordID is empty
-// on create.
-func readForm(r *http.Request, resource *core.Resource, recordID string) (any, []string, formState) {
+// on create. stored is the record being edited, or nil.
+func readForm(r *http.Request, resource *core.Resource, recordID string, stored any) (any, []string, formState) {
 	item := newInstance(resource.ModelType)
 	record := reflect.ValueOf(item).Elem()
+	storedRecord := reflect.Indirect(reflect.ValueOf(stored))
 	state := newFormState(resource, nil)
 	state.ID = recordID
 
@@ -122,6 +167,8 @@ func readForm(r *http.Request, resource *core.Resource, recordID string) (any, [
 		case errors.Is(err, errNotEditable):
 		case err != nil:
 			state.Errors[field.Name] = err.Error()
+		case showsStoredTime(target, storedRecord, field.Name):
+			target.Set(storedRecord.FieldByName(field.Name))
 		default:
 			set = append(set, field.Name)
 		}
@@ -157,6 +204,10 @@ func parseFieldValue(target reflect.Value, text string, isJSON bool) error {
 		target.SetString(text)
 	case target.Kind() == reflect.Bool:
 		target.SetBool(text == "true" || text == "on")
+	case target.Type() == timeType:
+		return parseTime(target, text)
+	case core.IsNullable(target.Type()):
+		return parseNullable(target, text)
 	case !target.CanInt() && !target.CanUint() && !target.CanFloat():
 		return errNotEditable
 	case text == "":
@@ -179,6 +230,63 @@ func parseFieldValue(target reflect.Value, text string, isJSON bool) error {
 		return errors.New("Enter a number that fits this field")
 	}
 	return nil
+}
+
+// parseTime sets a time from a datetime-local input. A time cannot be emptied,
+// so an empty input leaves it as it is.
+func parseTime(target reflect.Value, text string) error {
+	if text == "" {
+		return errNotEditable
+	}
+	parsed, err := parseInputTime(text)
+	if err != nil {
+		return err
+	}
+	target.Set(reflect.ValueOf(parsed))
+	return nil
+}
+
+func parseInputTime(text string) (time.Time, error) {
+	for _, layout := range []string{inputTimeLayout, "2006-01-02T15:04"} {
+		if parsed, err := time.Parse(layout, text); err == nil {
+			return parsed, nil
+		}
+	}
+	return time.Time{}, errors.New("Enter a date and time")
+}
+
+// parseNullable sets a wrapper such as sql.NullString from an input. An empty
+// input stores NULL.
+func parseNullable(target reflect.Value, text string) error {
+	scanner := target.Addr().Interface().(sql.Scanner)
+	if text == "" {
+		return scanner.Scan(nil)
+	}
+
+	var input any = text
+	if holdsTime(target.Type()) {
+		parsed, err := parseInputTime(text)
+		if err != nil {
+			return err
+		}
+		input = parsed
+	}
+	if err := scanner.Scan(input); err != nil {
+		return errors.New("Enter a value that fits this field")
+	}
+	return nil
+}
+
+// holdsTime reports whether a wrapper keeps a time, by asking a blank one to
+// take a time and give it back.
+func holdsTime(wrapper reflect.Type) bool {
+	blank := reflect.New(wrapper)
+	if blank.Interface().(sql.Scanner).Scan(time.Time{}) != nil {
+		return false
+	}
+	value, err := blank.Elem().Interface().(driver.Valuer).Value()
+	_, isTime := value.(time.Time)
+	return err == nil && isTime
 }
 
 func parseJSON(target reflect.Value, text string) error {

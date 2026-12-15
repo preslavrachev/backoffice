@@ -13,7 +13,7 @@ This directory contains end-to-end tests for the BackOffice library using Playwr
 
 ### Prerequisites
 
-- Go 1.24+ installed
+- Go 1.26+ installed
 - Internet connection (for downloading Playwright browsers on first run)
 
 ### Running Tests

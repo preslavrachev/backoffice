@@ -229,7 +229,7 @@ Fields typed `json.RawMessage`, a map, a slice (other than `[]byte`) or a struct
 
 ## What an Edit Saves
 
-The built-in adapter writes exactly the fields the form can edit, so `false`, `0` and `""` are saved. Field types the form cannot edit (such as `time.Time` and pointers) are left as they are.
+The built-in adapter writes exactly the fields the form can edit, so `false`, `0` and `""` are saved. `sql.Null*` fields (`sql.NullString`, `sql.NullTime`, `sql.Null[T]`, or any type that is both a `driver.Valuer` and a `sql.Scanner`) show their value, or nothing when NULL. An empty input stores NULL; anything else stores a value. Times are entered as UTC, to the millisecond (all a browser input can hold); saving a time unchanged keeps its finer digits. A `time.Time` field is set when a time is entered and left as it is when the input is empty. Other field types the form cannot edit (such as pointers) are left as they are.
 
 `Adapter.Update` still skips zero values. A custom adapter needs to implement `core.FieldUpdater` for edits to clear values.
 
